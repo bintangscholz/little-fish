@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+<meta name="color-scheme" content="light" />
+<meta name="description" content="Little Fish – Ocean Survival: game ikan kecil yang makan ikan lebih kecil, menghindari predator, dan mengumpulkan koin di lautan." />
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%230ea5e9'/%3E%3Cpath d='M14 32c7-9 16-13 24-13 6 0 10 3 14 7l-4 6 4 6c-4 4-8 7-14 7-8 0-17-4-24-13z' fill='%23fb923c'/%3E%3Ccircle cx='43' cy='29' r='3' fill='%231e3a5f'/%3E%3C/svg%3E" />
+<title>Little Fish – Ocean Survival</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" aria-label="Area permainan Little Fish"></canvas>
+
+  <!-- HUD -->
+  <div id="hud" hidden>
+    <div class="chip"><span class="label">Skor</span><span class="value" id="hud-score">0</span></div>
+    <div class="chip" id="best-chip"><span class="label">Terbaik</span><span class="value" id="hud-best">0</span></div>
+    <div class="chip" id="level-chip"><span class="label">Level</span><span class="value" id="hud-level">1</span></div>
+    <div class="hud-spacer"></div>
+    <button class="icon-btn" id="btn-mute" type="button" aria-label="Matikan suara"></button>
+    <button class="icon-btn" id="btn-restart" type="button" aria-label="Ulang permainan">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+    </button>
+    <button class="icon-btn" id="btn-pause" type="button" aria-label="Jeda">
+      <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4.5" height="16" rx="1.6"/><rect x="13.5" y="4" width="4.5" height="16" rx="1.6"/></svg>
+    </button>
+  </div>
+  <div id="growth" hidden>
+    <div class="g-label"><span>Pertumbuhan</span><span id="growth-next">Level 2</span></div>
+    <div id="growth-track"><div id="growth-fill"></div></div>
+  </div>
+
+  <div id="hint" hidden></div>
+  <div id="joy-base"></div>
+  <div id="joy-knob"></div>
+
+  <div id="level-banner" aria-live="polite">
+    <div class="big" id="banner-big">Level 2!</div>
+    <div class="small">Ikan makin banyak, hati-hati!</div>
+  </div>
+
+  <!-- Menu utama -->
+  <div class="overlay" id="menu">
+    <div class="panel">
+      <svg class="menu-fish" viewBox="0 0 220 130" aria-hidden="true">
+        <path d="M52 65 L14 34 Q26 65 14 96 Z" fill="#ea580c"/>
+        <path d="M48 65 Q78 22 132 22 Q178 22 202 58 Q206 65 202 72 Q178 108 132 108 Q78 108 48 65Z" fill="#fb923c"/>
+        <path d="M96 26 Q112 8 134 16 Q120 26 118 36Z" fill="#ea580c"/>
+        <path d="M70 104 Q104 122 150 106 Q116 96 84 94Z" fill="#ffedd5"/>
+        <path d="M108 78 Q92 92 96 106 Q116 100 120 84Z" fill="#f97316"/>
+        <circle cx="168" cy="56" r="13" fill="#fff"/>
+        <circle cx="172" cy="57" r="7" fill="#0c2d48"/>
+        <circle cx="175" cy="53" r="2.6" fill="#fff"/>
+        <path d="M186 76 Q194 82 202 74" fill="none" stroke="#9a3412" stroke-width="4" stroke-linecap="round"/>
+        <circle cx="152" cy="76" r="8" fill="#fda4af" opacity=".75"/>
+        <path d="M84 34 Q74 65 84 96" fill="none" stroke="#ea580c" stroke-width="7" stroke-linecap="round" opacity=".55"/>
+        <circle cx="206" cy="30" r="6" fill="none" stroke="#7dd3fc" stroke-width="3"/>
+        <circle cx="196" cy="14" r="4" fill="none" stroke="#7dd3fc" stroke-width="3"/>
+      </svg>
+      <h1>Little <span class="accent">Fish</span></h1>
+      <p class="tagline">Ocean Survival</p>
+
+      <div class="howto">
+        <div class="row">
+          <span class="dot dot-green"><svg viewBox="0 0 24 24" fill="#16a34a"><path d="M3 12c3-4.4 7.2-6.6 11.4-6.6 2.6 0 4.6 1.2 6.6 3.1L19 12l2 3.5c-2 1.9-4 3.1-6.6 3.1C10.2 18.6 6 16.4 3 12z"/><circle cx="16.6" cy="10.8" r="1.3" fill="#fff"/></svg></span>
+          <span>Makan ikan yang <b>lebih kecil</b> untuk tumbuh besar.</span>
+        </div>
+        <div class="row">
+          <span class="dot dot-red"><svg viewBox="0 0 24 24" fill="#dc2626"><path d="M2 12c3.4-5 8.2-7.5 13-7.5 3 0 5.3 1.4 7.6 3.6L20 12l2.6 3.9c-2.3 2.2-4.6 3.6-7.6 3.6-4.8 0-9.6-2.5-13-7.5z"/><path d="M13.5 8.6l4.4 1.7M17.9 8.6l-4.4 1.7" stroke="#7f1d1d" stroke-width="1.7" stroke-linecap="round"/><circle cx="15.7" cy="12.4" r="1.5" fill="#fff"/></svg></span>
+          <span>Hindari ikan <b>lebih besar</b> bermata galak, mereka memakanmu!</span>
+        </div>
+        <div class="row">
+          <span class="dot dot-gold"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="#facc15" stroke="#ca8a04" stroke-width="2"/><path d="M12 7.2l1.5 3.1 3.4.5-2.5 2.4.6 3.4-3-1.6-3 1.6.6-3.4-2.5-2.4 3.4-.5z" fill="#a16207"/></svg></span>
+          <span>Kumpulkan <b>koin</b> dan <b>gelembung</b> untuk skor tambahan.</span>
+        </div>
+      </div>
+
+      <p class="best-line">Skor terbaik: <b id="menu-best">0</b></p>
+      <button class="btn btn-play" id="btn-play" type="button">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.8v14.4c0 .9 1 1.5 1.8 1L20 13a1.2 1.2 0 0 0 0-2L8.8 3.8C8 3.3 7 3.9 7 4.8z"/></svg>
+        Main
+      </button>
+      <p class="controls-note">HP: seret layar (joystick) &nbsp;•&nbsp; Komputer: WASD / tombol panah / seret mouse<br/>Spasi atau P untuk jeda</p>
+    </div>
+  </div>
+
+  <!-- Jeda -->
+  <div class="overlay" id="pause" hidden>
+    <div class="panel">
+      <h2>Jeda</h2>
+      <p class="controls-note" style="margin-top:2px">Ikannya istirahat sebentar. Skor kamu aman.</p>
+      <button class="btn btn-play" id="btn-resume" type="button">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.8v14.4c0 .9 1 1.5 1.8 1L20 13a1.2 1.2 0 0 0 0-2L8.8 3.8C8 3.3 7 3.9 7 4.8z"/></svg>
+        Lanjut Main
+      </button>
+      <button class="btn btn-soft" id="btn-pause-restart" type="button">Ulang dari Awal</button>
+      <button class="btn btn-soft" id="btn-pause-menu" type="button">Kembali ke Menu</button>
+    </div>
+  </div>
+
+  <!-- Game over -->
+  <div class="overlay" id="over" hidden>
+    <div class="panel">
+      <h2>Dimakan Ikan Besar!</h2>
+      <div id="new-record">Rekor Baru!</div>
+      <div class="stats">
+        <div class="stat hero"><span class="s-label">Skor Akhir</span><span class="s-value" id="over-score">0</span></div>
+        <div class="stat"><span class="s-label">Terbaik</span><span class="s-value" id="over-best">0</span></div>
+        <div class="stat"><span class="s-label">Level</span><span class="s-value" id="over-level">1</span></div>
+        <div class="stat"><span class="s-label">Ikan Dimakan</span><span class="s-value" id="over-eaten">0</span></div>
+        <div class="stat"><span class="s-label">Bertahan</span><span class="s-value" id="over-time">0:00</span></div>
+      </div>
+      <button class="btn btn-play" id="btn-again" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+        Main Lagi
+      </button>
+      <button class="btn btn-soft" id="btn-over-menu" type="button">Kembali ke Menu</button>
+    </div>
+  </div>
+</div>
+
+<script src="script.js"></script>
+</body>
+</html>
