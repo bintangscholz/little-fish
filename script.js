@@ -16,8 +16,16 @@
   var menuEl = document.getElementById('menu');
   var pauseEl = document.getElementById('pause');
   var overEl = document.getElementById('over');
-  var joyBase = document.getElementById('joy-base');
-  var joyKnob = document.getElementById('joy-knob');
+  var joyEls = {
+    left: {
+      base: document.getElementById('joy-base-left'),
+      knob: document.getElementById('joy-knob-left')
+    },
+    right: {
+      base: document.getElementById('joy-base-right'),
+      knob: document.getElementById('joy-knob-right')
+    }
+  };
   var banner = document.getElementById('level-banner');
   var bannerBig = document.getElementById('banner-big');
   var bannerSmall = document.getElementById('banner-small');
@@ -176,11 +184,11 @@
       floaters.forEach(function (f) { move(f, true); });
       ambient.forEach(function (a) { move(a, true); });
       if (player.x) { player.x *= sx; player.y *= sy; }
-      if (typeof joy !== 'undefined' && joy && joy.active) endJoy(null);
+      if (typeof joys !== 'undefined' && joys && (joys.left.active || joys.right.active)) endJoy(null);
     }
     player.x = clamp(player.x || W * 0.4, 40, Math.max(41, W - 40));
     player.y = clamp(player.y || H * 0.5, 64, floorY);
-    if (typeof placeJoystick === 'function' && typeof joy !== 'undefined' && joy) placeJoystick();
+    if (typeof placeJoystick === 'function' && typeof joys !== 'undefined' && joys) placeJoystick();
   }
 
   /* ================= Keadaan permainan ================= */
@@ -485,24 +493,41 @@
 
   /* ================= Input ================= */
   var keys = {};
-  // Joystick menetap di kanan bawah (layout landscape), tidak menutupi
-  // area tengah. Seretan di mana pun di layar menggerakkan knob-nya.
-  var joy = { active: false, id: null, sx: 0, sy: 0, dx: 0, dy: 0 };
-  function joyHome() {
-    return { x: Math.max(84, W - 84), y: Math.max(150, H - 84) };
+  // Dua joystick menetap di kiri bawah dan kanan bawah (layout landscape),
+  // ukurannya agak lebih kecil supaya tidak menutupi area tengah. Seretan
+  // di separuh kiri layar menggerakkan joystick kiri, separuh kanan
+  // menggerakkan joystick kanan; keduanya bisa dipakai bersamaan.
+  var joys = {
+    left: { active: false, id: null, sx: 0, sy: 0, dx: 0, dy: 0 },
+    right: { active: false, id: null, sx: 0, sy: 0, dx: 0, dy: 0 }
+  };
+  function joyHome(side) {
+    return {
+      x: side === 'left' ? 72 : Math.max(72, W - 72),
+      y: Math.max(140, H - 72)
+    };
   }
   function placeJoystick() {
-    var home = joyHome();
-    joyBase.style.left = home.x + 'px';
-    joyBase.style.top = home.y + 'px';
-    if (!joy.active) {
-      joyKnob.style.left = home.x + 'px';
-      joyKnob.style.top = home.y + 'px';
-    }
     var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    var show = state === 'playing' && (coarse || joy.active);
-    joyBase.classList.toggle('on', show);
-    joyKnob.classList.toggle('on', show);
+    var anyActive = joys.left.active || joys.right.active;
+    var show = state === 'playing' && (coarse || anyActive);
+    ['left', 'right'].forEach(function (side) {
+      var home = joyHome(side);
+      var els = joyEls[side];
+      els.base.style.left = home.x + 'px';
+      els.base.style.top = home.y + 'px';
+      if (!joys[side].active) {
+        els.knob.style.left = home.x + 'px';
+        els.knob.style.top = home.y + 'px';
+      }
+      els.base.classList.toggle('on', show);
+      els.knob.classList.toggle('on', show);
+    });
+  }
+  function joySideForPointer(id) {
+    if (joys.left.active && joys.left.id === id) return 'left';
+    if (joys.right.active && joys.right.id === id) return 'right';
+    return null;
   }
 
   window.addEventListener('keydown', function (e) {
@@ -530,6 +555,9 @@
     ensureAudio();
     if (state !== 'playing') return;
     var p = pointerPos(e);
+    var side = p.x < W / 2 ? 'left' : 'right';
+    var joy = joys[side];
+    if (joy.active) return;
     joy.active = true; joy.id = e.pointerId;
     joy.sx = p.x; joy.sy = p.y; joy.dx = 0; joy.dy = 0;
     placeJoystick();
@@ -537,20 +565,25 @@
     e.preventDefault();
   });
   canvas.addEventListener('pointermove', function (e) {
-    if (!joy.active || e.pointerId !== joy.id) return;
+    var side = joySideForPointer(e.pointerId);
+    if (!side) return;
+    var joy = joys[side];
     var p = pointerPos(e);
     var dx = p.x - joy.sx, dy = p.y - joy.sy;
-    var dist = Math.hypot(dx, dy), max = 52;
+    var dist = Math.hypot(dx, dy), max = 42;
     if (dist > max) { dx = dx / dist * max; dy = dy / dist * max; }
     joy.dx = dx / max; joy.dy = dy / max;
-    var home = joyHome();
-    joyKnob.style.left = (home.x + dx) + 'px';
-    joyKnob.style.top = (home.y + dy) + 'px';
+    var home = joyHome(side);
+    joyEls[side].knob.style.left = (home.x + dx) + 'px';
+    joyEls[side].knob.style.top = (home.y + dy) + 'px';
     e.preventDefault();
   });
   function endJoy(e) {
-    if (e && joy.id !== null && e.pointerId !== joy.id) return;
-    joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
+    ['left', 'right'].forEach(function (side) {
+      var joy = joys[side];
+      if (e && joy.id !== e.pointerId) return;
+      joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
+    });
     placeJoystick();
   }
   canvas.addEventListener('pointerup', endJoy);
@@ -566,10 +599,12 @@
       var m = Math.hypot(x, y);
       return { x: x / m, y: y / m, mag: 1 };
     }
-    if (joy.active) {
-      var jm = Math.hypot(joy.dx, joy.dy);
-      if (jm > 0.12) return { x: joy.dx / jm, y: joy.dy / jm, mag: Math.min(1, jm) };
-    }
+    var jx = 0, jy = 0;
+    ['left', 'right'].forEach(function (side) {
+      if (joys[side].active) { jx += joys[side].dx; jy += joys[side].dy; }
+    });
+    var jm = Math.hypot(jx, jy);
+    if (jm > 0.12) return { x: jx / jm, y: jy / jm, mag: Math.min(1, jm) };
     return { x: 0, y: 0, mag: 0 };
   }
 
@@ -639,7 +674,7 @@
     showOnly(null);
     hud.hidden = false; growthBox.hidden = false;
     var isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    elHint.textContent = isTouch ? 'Joystick kanan bawah: seret layar untuk berenang' : 'WASD / panah / seret mouse untuk berenang';
+    elHint.textContent = isTouch ? 'Joystick kiri & kanan bawah: seret layar untuk berenang' : 'WASD / panah / seret mouse untuk berenang';
     elHint.hidden = false;
     elHint.classList.remove('faded');
     setTimeout(function () { elHint.classList.add('faded'); }, 3200);
