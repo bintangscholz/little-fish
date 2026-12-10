@@ -22,8 +22,11 @@
   var bannerBig = document.getElementById('banner-big');
   var bannerSmall = document.getElementById('banner-small');
   var btnMute = document.getElementById('btn-mute');
+  var btnDayNight = document.getElementById('btn-daynight');
 
   var ICON_SOUND_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19z" fill="currentColor" stroke="none"/><path d="M15 9.5a4 4 0 0 1 0 5"/><path d="M17.5 7a7.5 7.5 0 0 1 0 10"/></svg>';
+  var ICON_MOON = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20.6 14.2A8.8 8.8 0 1 1 9.8 3.4a7.2 7.2 0 1 0 10.8 10.8z"/></svg>';
+  var ICON_SUN = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="4.2" fill="currentColor" stroke="none"/><path d="M12 2.5v2.6M12 18.9v2.6M2.5 12h2.6M18.9 12h2.6M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/></svg>';
   var ICON_SOUND_OFF = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19z" fill="currentColor" stroke="none"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/></svg>';
 
   /* ================= Penyimpanan ================= */
@@ -89,15 +92,25 @@
 
   /* ================= Ukuran & dekorasi ================= */
   var W = 0, H = 0, sandH = 64, bgGrad = null;
-  var seaweed = [], corals = [], rocks = [], shells = [];
+  var seaweed = [], corals = [], rocks = [], shells = [], sparkles = [];
   var reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   function rand(a, b) { return a + Math.random() * (b - a); }
   function pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
   function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function mixRgb(a, b, t) {
+    return 'rgb(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' +
+      Math.round(a[1] + (b[1] - a[1]) * t) + ',' +
+      Math.round(a[2] + (b[2] - a[2]) * t) + ')';
+  }
+  function mixRgba(a, b, t, alpha) {
+    return 'rgba(' + Math.round(a[0] + (b[0] - a[0]) * t) + ',' +
+      Math.round(a[1] + (b[1] - a[1]) * t) + ',' +
+      Math.round(a[2] + (b[2] - a[2]) * t) + ',' + alpha + ')';
+  }
 
   function buildDecor() {
-    seaweed = []; corals = []; rocks = []; shells = [];
+    seaweed = []; corals = []; rocks = []; shells = []; sparkles = [];
     var n = Math.max(6, Math.round(W / 90));
     for (var i = 0; i < n; i++) {
       seaweed.push({
@@ -116,6 +129,9 @@
     }
     for (var m = 0; m < 14; m++) {
       shells.push({ x: rand(8, W - 8), y: rand(8, sandH - 10), r: rand(3, 6), color: pick(['#fda4af', '#fde68a', '#fff', '#fbcfe8']) });
+    }
+    for (var sp = 0; sp < 52; sp++) {
+      sparkles.push({ x: rand(6, W - 6), y: rand(14, Math.max(80, H - sandH - 30)), r: rand(1.1, 2.6), phase: rand(0, Math.PI * 2) });
     }
   }
 
@@ -144,6 +160,8 @@
   var hunterMode = false, sharksEaten = 0;
   var HUNTER_R = 34; // ukuran pemain untuk mulai bisa memburu hiu
   var shake = 0, dieTimer = 0, time = 0, newRecord = false;
+  // Siklus siang-malam: air perlahan menggelap jadi malam lalu terang lagi.
+  var nightAmount = 0, nightTarget = 0, phaseTimer = 20;
 
   var player = {
     x: 0, y: 0, vx: 0, vy: 0, r: 18, dir: 1, angle: 0,
@@ -215,20 +233,21 @@
   }
 
   // Bebek: kuning, badan bulat, lebih besar. Itik: putih-cokelat, leher
-  // panjang, lebih kecil dan lincah. Keduanya berenang di permukaan dan
-  // sesekali menyelam untuk memakan ikan yang lebih kecil dari mereka.
+  // panjang, lebih kecil dan lincah. Keduanya berenang penuh di dalam air
+  // dan memburu ikan yang lebih kecil dari mereka.
   function spawnDuck(type, anywhere) {
     var isBebek = type === 'bebek';
     var fromLeft = Math.random() < 0.5;
     var r = isBebek ? rand(21, 25) : rand(14, 17);
+    var maxDepth = Math.max(180, H - sandH - 70);
     ducks.push({
       type: type, name: isBebek ? 'Bebek' : 'Itik',
       x: anywhere ? rand(W * 0.15, W * 0.85) : (fromLeft ? -r * 2.2 : W + r * 2.2),
-      y: 88, r: r,
-      vx: (fromLeft ? 1 : -1) * (isBebek ? rand(38, 52) : rand(52, 70)),
+      y: rand(140, maxDepth), r: r,
+      vx: (fromLeft ? 1 : -1) * (isBebek ? 92 : 114), vy: 0,
       dir: fromLeft ? 1 : -1,
       phase: rand(0, Math.PI * 2),
-      state: 'swim', diveTimer: rand(3.5, 7), diveTime: 0, target: null, tilt: 0
+      huntCooldown: rand(0.6, 2), bubbleTimer: rand(0.2, 0.8), tilt: 0
     });
   }
 
@@ -274,6 +293,7 @@
       else if (state === 'paused') resumeGame();
     }
     if (k === 'm') toggleMute();
+    if (k === 'n') toggleDayNight();
   });
   window.addEventListener('keyup', function (e) { keys[e.key.toLowerCase()] = false; });
 
@@ -481,6 +501,21 @@
     if (!muted) { ensureAudio(); sfx.click(); }
   }
 
+  function renderDayNightBtn() {
+    btnDayNight.innerHTML = nightTarget ? ICON_SUN : ICON_MOON;
+    btnDayNight.setAttribute('aria-label', nightTarget ? 'Ganti jadi siang' : 'Ganti jadi malam');
+  }
+  function toggleDayNight() {
+    ensureAudio(); sfx.click();
+    nightTarget = nightTarget ? 0 : 1;
+    phaseTimer = 24;
+    renderDayNightBtn();
+    if (state === 'playing') {
+      floater(W / 2, 118, nightTarget ? 'Malam tiba' : 'Pagi datang', nightTarget ? '#c7d2fe' : '#fef08a');
+    }
+  }
+  renderDayNightBtn();
+  btnDayNight.addEventListener('click', toggleDayNight);
   document.getElementById('btn-play').addEventListener('click', function () { startGame(false); });
   document.getElementById('btn-reset-level').addEventListener('click', function () { startGame(true); });
   document.getElementById('btn-again').addEventListener('click', function () { startGame(false); });
@@ -498,6 +533,22 @@
   /* ================= Update ================= */
   function update(dt) {
     time += dt;
+
+    // Siang-malam berganti sendiri; tombol bulan bisa mempercepat gantinya.
+    if (state !== 'paused') {
+      phaseTimer -= dt;
+      if (phaseTimer <= 0) {
+        nightTarget = nightTarget ? 0 : 1;
+        phaseTimer = 24;
+        renderDayNightBtn();
+        if (state === 'playing') {
+          floater(W / 2, 118, nightTarget ? 'Malam tiba' : 'Pagi datang', nightTarget ? '#c7d2fe' : '#fef08a');
+        }
+      }
+      var nightStep = dt / 3.2;
+      if (nightAmount < nightTarget) nightAmount = Math.min(nightTarget, nightAmount + nightStep);
+      else if (nightAmount > nightTarget) nightAmount = Math.max(nightTarget, nightAmount - nightStep);
+    }
 
     // Gelembung latar
     if (ambient.length < 26 && Math.random() < dt * 6) {
@@ -743,55 +794,60 @@
   function updateDucks(dt, collide) {
     for (var i = ducks.length - 1; i >= 0; i--) {
       var d = ducks[i];
-      var surfaceY = 88 + Math.sin(time * 2 + d.phase) * 4;
+      if (d.huntCooldown > 0) d.huntCooldown -= dt;
 
-      if (d.state === 'swim') {
-        d.x += d.vx * dt;
-        d.y += (surfaceY - d.y) * Math.min(1, dt * 3);
-        d.tilt += (0 - d.tilt) * Math.min(1, dt * 5);
-        d.diveTimer -= dt;
-        if (d.diveTimer <= 0) {
-          // Cari ikan yang lebih kecil untuk dimakan.
-          var bestFish = null, bestDist = 560;
-          fishes.forEach(function (f) {
-            if (f.r >= d.r * 0.9 || f.isShark) return;
-            var dist = Math.hypot(f.x - d.x, f.y - d.y);
-            if (dist < bestDist) { bestDist = dist; bestFish = f; }
-          });
-          if (bestFish) { d.target = bestFish; d.state = 'dive'; d.diveTime = 0; }
-          else d.diveTimer = rand(2, 4);
+      // Buru ikan terdekat yang lebih kecil; kalau lagi jeda, berenang santai.
+      var target = null;
+      if (d.huntCooldown <= 0) {
+        var bestDist = 460;
+        fishes.forEach(function (f) {
+          if (f.isShark || f.r >= d.r * 0.9) return;
+          var dist = Math.hypot(f.x - d.x, f.y - d.y);
+          if (dist < bestDist) { bestDist = dist; target = f; }
+        });
+      }
+      var speed = d.type === 'bebek' ? 178 : 218;
+      var desiredVx, desiredVy;
+      if (target) {
+        var dx = target.x - d.x, dy = target.y - d.y;
+        var distT = Math.hypot(dx, dy) || 1;
+        desiredVx = dx / distT * speed;
+        desiredVy = dy / distT * speed;
+        if (distT < d.r * 0.78 + target.r * 0.45) {
+          fishes.splice(fishes.indexOf(target), 1);
+          burst(target.x, target.y, '#ffffff', 10, 100);
+          floater(d.x, d.y - d.r - 10, 'Nyam!', '#fef08a');
+          if (state === 'playing') sfx.quack();
+          d.huntCooldown = rand(1.4, 2.8);
+          desiredVx = d.dir * speed * 0.55;
+          desiredVy = -36;
         }
-      } else if (d.state === 'dive') {
-        d.diveTime += dt;
-        var t = d.target;
-        if (!t || fishes.indexOf(t) < 0 || d.diveTime > 3.5) {
-          d.state = 'return'; d.target = null;
-        } else {
-          var dx = t.x - d.x, dy = t.y - d.y;
-          var distT = Math.hypot(dx, dy) || 1;
-          var speed = d.type === 'bebek' ? 200 : 238;
-          d.x += dx / distT * speed * dt;
-          d.y += dy / distT * speed * dt;
-          if (Math.abs(dx) > 8) d.dir = dx > 0 ? 1 : -1;
-          d.tilt = clamp(dy / 160, -0.7, 0.7) * d.dir;
-          if (distT < d.r * 0.75 + t.r * 0.45) {
-            fishes.splice(fishes.indexOf(t), 1);
-            burst(t.x, t.y, '#ffffff', 10, 100);
-            floater(d.x, d.y - d.r - 10, 'Nyam!', '#fef08a');
-            if (state === 'playing') sfx.quack();
-            d.state = 'return'; d.target = null;
-          }
-        }
-      } else { // return: naik lagi ke permukaan
-        d.x += d.vx * dt;
-        d.dir = d.vx > 0 ? 1 : -1;
-        var dyUp = surfaceY - d.y;
-        d.y += clamp(dyUp, -175 * dt, 175 * dt);
-        d.tilt += (-0.25 * d.dir - d.tilt) * Math.min(1, dt * 5);
-        if (Math.abs(dyUp) < 7) { d.state = 'swim'; d.diveTimer = rand(4, 8); }
+      } else {
+        desiredVx = d.dir * speed * 0.52;
+        desiredVy = Math.sin(time * 1.25 + d.phase) * 46;
+      }
+      var blend = Math.min(1, dt * 2.4);
+      d.vx += (desiredVx - d.vx) * blend;
+      d.vy += (desiredVy - d.vy) * blend;
+      d.x += d.vx * dt;
+      d.y += d.vy * dt;
+      var minY = 94, maxY = Math.max(minY + 10, H - sandH - 38);
+      if (d.y < minY) { d.y = minY; d.vy = Math.abs(d.vy) * 0.6; }
+      if (d.y > maxY) { d.y = maxY; d.vy = -Math.abs(d.vy) * 0.6; }
+      if (Math.abs(d.vx) > 14) d.dir = d.vx > 0 ? 1 : -1;
+      d.tilt += (clamp(d.vy / 240, -0.55, 0.55) * d.dir - d.tilt) * Math.min(1, dt * 6);
+
+      // Gelembung napas dari paruh, tanda mereka benar-benar di dalam air.
+      d.bubbleTimer -= dt;
+      if (d.bubbleTimer <= 0) {
+        d.bubbleTimer = rand(0.35, 0.95);
+        ambient.push({
+          x: d.x + d.dir * d.r * 1.25, y: d.y - d.r * 0.55,
+          r: rand(2, 4.5), vy: rand(34, 62), phase: rand(0, 6)
+        });
       }
 
-      if (d.state !== 'dive' && ((d.vx > 0 && d.x - d.r * 2.4 > W) || (d.vx < 0 && d.x + d.r * 2.4 < 0))) {
+      if ((d.vx > 0 && d.x - d.r * 2.6 > W) || (d.vx < 0 && d.x + d.r * 2.6 < 0)) {
         ducks.splice(i, 1);
         continue;
       }
@@ -816,17 +872,17 @@
       } else if (d.r > player.r * 1.08 && player.invuln <= 0) {
         // Masih lebih kecil: dipatuk sampai terpental (tidak langsung mati).
         player.vx = (pdx >= 0 ? 1 : -1) * 340;
-        player.vy = 230;
+        player.vy = (pdy >= 0 ? 1 : -1) * 250;
         player.invuln = 1.3;
         shake = Math.max(shake, 6);
         burst(player.x, player.y, '#ffffff', 10, 110);
         floater(player.x, player.y - player.r - 12, 'Dipatuk ' + d.name + '!', '#fecaca');
         sfx.quack();
-        d.state = 'return'; d.target = null;
+        d.huntCooldown = 2;
       } else {
         var push = (hitDist - pdist) || 1;
         var nx = pdist > 1 ? -pdx / pdist : 1, ny = pdist > 1 ? -pdy / pdist : 0;
-        d.x += nx * push * 0.6;
+        d.x += nx * push * 0.6; d.y += ny * push * 0.6;
         player.x -= nx * push * 0.4; player.y -= ny * push * 0.4;
       }
     }
@@ -1006,21 +1062,6 @@
     var danger = state === 'playing' && d.r > player.r * 1.08;
     var edible = state === 'playing' && d.r < player.r * 0.92;
 
-    // Riak air saat berenang di permukaan
-    if (d.state === 'swim') {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
-      ctx.lineWidth = 2;
-      for (var ri = 0; ri < 2; ri++) {
-        var rp = ((time * 0.7 + d.phase + ri * 0.5) % 1);
-        ctx.globalAlpha = 0.55 * (1 - rp);
-        ctx.beginPath();
-        ctx.ellipse(d.x, d.y + r * 0.62, r * (0.9 + rp * 0.9), r * 0.22 * (0.9 + rp * 0.9), 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
     ctx.save();
     ctx.translate(d.x, d.y);
     ctx.rotate(d.tilt);
@@ -1076,7 +1117,7 @@
     // Sayap
     ctx.fillStyle = wing;
     ctx.beginPath();
-    ctx.ellipse(-r * 0.18, -r * 0.05, r * 0.68, r * 0.4, -0.28 + Math.sin(time * 3 + d.phase) * 0.05, 0, Math.PI * 2);
+    ctx.ellipse(-r * 0.18, -r * 0.05, r * 0.68, r * 0.4, -0.28 + Math.sin(time * 7 + d.phase) * 0.16, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = 'rgba(0,0,0,0.12)';
     ctx.lineWidth = Math.max(1.4, r * 0.06);
@@ -1148,28 +1189,48 @@
     ctx.restore();
   }
 
+  var DAY_STOPS = [[76, 195, 247], [14, 165, 233], [3, 105, 161], [7, 89, 133]];
+  var NIGHT_STOPS = [[30, 58, 138], [23, 37, 84], [11, 30, 75], [5, 15, 46]];
+  var STOP_POS = [0, 0.35, 0.75, 1];
+
   function drawBackground() {
-    ctx.fillStyle = bgGrad;
+    var grad = ctx.createLinearGradient(0, 0, 0, H);
+    for (var gi = 0; gi < 4; gi++) {
+      grad.addColorStop(STOP_POS[gi], mixRgb(DAY_STOPS[gi], NIGHT_STOPS[gi], nightAmount));
+    }
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, W, H);
 
-    // Sinar matahari dari permukaan
+    // Sinar matahari memudar saat malam, diganti cahaya bulan yang pucat.
     ctx.save();
-    ctx.globalAlpha = reducedMotion ? 0.1 : 0.13;
-    ctx.fillStyle = '#fef9c3';
     for (var i = 0; i < 5; i++) {
       var sway = reducedMotion ? 0 : Math.sin(time * 0.35 + i * 1.7) * 26;
       var x0 = (W / 5) * i + W * 0.04 + sway;
-      ctx.beginPath();
-      ctx.moveTo(x0, -10);
-      ctx.lineTo(x0 + W * 0.07, -10);
-      ctx.lineTo(x0 + W * 0.16, H * 0.72);
-      ctx.lineTo(x0 + W * 0.02, H * 0.72);
-      ctx.closePath(); ctx.fill();
+      if (nightAmount < 0.98) {
+        ctx.globalAlpha = (reducedMotion ? 0.1 : 0.13) * (1 - nightAmount);
+        ctx.fillStyle = '#fef9c3';
+        ctx.beginPath();
+        ctx.moveTo(x0, -10);
+        ctx.lineTo(x0 + W * 0.07, -10);
+        ctx.lineTo(x0 + W * 0.16, H * 0.72);
+        ctx.lineTo(x0 + W * 0.02, H * 0.72);
+        ctx.closePath(); ctx.fill();
+      }
+      if (nightAmount > 0.02) {
+        ctx.globalAlpha = 0.09 * nightAmount;
+        ctx.fillStyle = '#bfdbfe';
+        ctx.beginPath();
+        ctx.moveTo(x0 + W * 0.05, -10);
+        ctx.lineTo(x0 + W * 0.1, -10);
+        ctx.lineTo(x0 + W * 0.02, H * 0.66);
+        ctx.lineTo(x0 - W * 0.04, H * 0.66);
+        ctx.closePath(); ctx.fill();
+      }
     }
     ctx.restore();
 
     // Siluet bukit jauh
-    ctx.fillStyle = 'rgba(7,89,133,0.45)';
+    ctx.fillStyle = mixRgba([7, 89, 133], [2, 10, 36], nightAmount, 0.45);
     ctx.beginPath();
     ctx.moveTo(0, H - sandH);
     for (var hx = 0; hx <= W; hx += 40) {
@@ -1180,8 +1241,8 @@
 
     // Pasir
     var sandGrad = ctx.createLinearGradient(0, H - sandH, 0, H);
-    sandGrad.addColorStop(0, '#fde68a');
-    sandGrad.addColorStop(1, '#f59e0b');
+    sandGrad.addColorStop(0, mixRgb([253, 230, 138], [180, 130, 70], nightAmount));
+    sandGrad.addColorStop(1, mixRgb([245, 158, 11], [110, 72, 20], nightAmount));
     ctx.fillStyle = sandGrad;
     ctx.beginPath();
     ctx.moveTo(0, H);
@@ -1312,10 +1373,40 @@
     ctx.restore();
   }
 
+  function drawNight() {
+    if (nightAmount <= 0.01) return;
+    ctx.save();
+    // Bulan di pojok kanan atas
+    var mx = W - 54, my = 54, mr = 23;
+    ctx.globalAlpha = 0.22 * nightAmount;
+    ctx.fillStyle = '#c7d2fe';
+    ctx.beginPath(); ctx.arc(mx, my, mr * 1.8, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = nightAmount;
+    ctx.fillStyle = '#e0e7ff';
+    ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(148,163,184,0.55)';
+    [[-7, -4, 5], [6, 6, 4], [9, -8, 3]].forEach(function (cr) {
+      ctx.beginPath(); ctx.arc(mx + cr[0], my + cr[1], cr[2], 0, Math.PI * 2); ctx.fill();
+    });
+    // Plankton berkilau di dalam air malam
+    sparkles.forEach(function (sp) {
+      var tw = reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(time * 2.2 + sp.phase);
+      ctx.globalAlpha = nightAmount * (0.18 + 0.55 * tw);
+      ctx.fillStyle = sp.phase > 3.1 ? '#ffffff' : '#a5f3fc';
+      ctx.beginPath(); ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.restore();
+  }
+
   function draw() {
     ctx.save();
     if (shake > 0) ctx.translate(rand(-shake, shake) * 0.5, rand(-shake, shake) * 0.5);
     drawBackground();
+    if (nightAmount > 0.01) {
+      ctx.fillStyle = 'rgba(2,6,38,' + (0.2 * nightAmount) + ')';
+      ctx.fillRect(-30, -30, W + 60, H + 60);
+    }
+    drawNight();
 
     // Gelembung latar
     ambient.forEach(function (b) {
