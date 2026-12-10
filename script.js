@@ -155,8 +155,8 @@
   /* ================= Keadaan permainan ================= */
   var state = 'menu'; // menu | playing | paused | dying | over
   var score = 0, level = 1, eaten = 0, elapsed = 0, surviveTick = 0;
-  var fishes = [], coins = [], pickups = [], particles = [], floaters = [], ambient = [], ducks = [];
-  var spawnTimer = 0, coinTimer = 1.2, bubbleTimer = 3, duckTimer = 1;
+  var fishes = [], coins = [], pickups = [], particles = [], floaters = [], ambient = [], ducks = [], creatures = [];
+  var spawnTimer = 0, coinTimer = 1.2, bubbleTimer = 3, duckTimer = 1, creatureTimer = 2;
   var hunterMode = false, sharksEaten = 0;
   var HUNTER_R = 34; // ukuran pemain untuk mulai bisa memburu hiu
   var shake = 0, dieTimer = 0, time = 0, newRecord = false;
@@ -179,10 +179,69 @@
   ];
   var SHARK = { body: '#94a3b8', fin: '#64748b', belly: '#f1f5f9', pattern: 'shark', stripe: '#475569' };
 
+  // Karakter baru terbuka satu per satu tiap naik level: jenis dasar dari
+  // level 2 sampai 12, lalu varian khusus untuk level-level berikutnya.
+  var CREATURE_TYPES = [
+    { type: 'ubur',     name: 'Ubur-ubur',  level: 2,  rMin: 16, rMax: 20, points: 45,  speed: 28, color: '#f9a8d4' },
+    { type: 'gurita',   name: 'Gurita',     level: 3,  rMin: 20, rMax: 26, points: 90,  speed: 38, color: '#c084fc' },
+    { type: 'kura',     name: 'Kura-kura',  level: 4,  rMin: 23, rMax: 29, points: 100, speed: 34, color: '#4ade80' },
+    { type: 'kuda',     name: 'Kuda Laut',  level: 5,  rMin: 13, rMax: 16, points: 55,  speed: 28, color: '#fbbf24' },
+    { type: 'kepiting', name: 'Kepiting',   level: 6,  rMin: 16, rMax: 20, points: 65,  speed: 32, color: '#f87171' },
+    { type: 'cumi',     name: 'Cumi-cumi',  level: 7,  rMin: 18, rMax: 23, points: 80,  speed: 44, color: '#2dd4bf' },
+    { type: 'pari',     name: 'Pari',       level: 8,  rMin: 25, rMax: 31, points: 120, speed: 40, color: '#93c5fd' },
+    { type: 'bintang',  name: 'Bintang Laut', level: 9,  rMin: 15, rMax: 19, points: 70,  speed: 26, color: '#fb923c' },
+    { type: 'buntal',   name: 'Ikan Buntal', level: 10, rMin: 18, rMax: 23, points: 95,  speed: 34, color: '#a3e635' },
+    { type: 'belut',    name: 'Belut',      level: 11, rMin: 19, rMax: 24, points: 110, speed: 42, color: '#60a5fa' },
+    { type: 'lobster',  name: 'Lobster',    level: 12, rMin: 20, rMax: 25, points: 130, speed: 32, color: '#dc2626' }
+  ];
+  // Sesudah semua jenis dasar terbuka (level 12), tiap level berikutnya
+  // tetap memperkenalkan karakter baru berupa varian berwarna khusus dari
+  // hewan-hewan itu: Emas, Pelangi, Perak, Neon, Kristal, lalu berlanjut
+  // dengan nomor seri berikutnya. Kecepatannya sama, tidak makin ngebut.
+  var CREATURE_VARIANTS = [
+    { name: 'Emas',    color: '#facc15', label: '#fde047', bonus: 0,  filter: 'hue-rotate(38deg) saturate(1.5) brightness(1.12)' },
+    { name: 'Pelangi', color: '#f472b6', label: '#f9a8d4', bonus: 10, filter: 'hue-rotate(140deg) saturate(1.7) brightness(1.08)' },
+    { name: 'Perak',   color: '#e2e8f0', label: '#f1f5f9', bonus: 20, filter: 'saturate(0.15) brightness(1.28)' },
+    { name: 'Neon',    color: '#22d3ee', label: '#67e8f9', bonus: 30, filter: 'hue-rotate(220deg) saturate(2) brightness(1.15)' },
+    { name: 'Kristal', color: '#c4b5fd', label: '#ddd6fe', bonus: 40, filter: 'hue-rotate(290deg) saturate(0.75) brightness(1.32)' }
+  ];
+  function creatureDefForLevel(lvl) {
+    if (lvl < 2) return null;
+    if (lvl <= 12) return CREATURE_TYPES[lvl - 2];
+    var idx = lvl - 13;
+    var base = CREATURE_TYPES[idx % CREATURE_TYPES.length];
+    var variant = CREATURE_VARIANTS[
+      Math.floor(idx / CREATURE_TYPES.length) % CREATURE_VARIANTS.length
+    ];
+    var cycle = Math.floor(idx / (CREATURE_TYPES.length * CREATURE_VARIANTS.length));
+    return {
+      type: base.type,
+      name: base.name + ' ' + variant.name + (cycle ? ' ' + (cycle + 1) : ''),
+      level: lvl, rMin: base.rMin, rMax: base.rMax,
+      points: base.points + 25 + variant.bonus + cycle * 15,
+      speed: base.speed, color: variant.color, variant: variant
+    };
+  }
+  function unlockedCreatures() {
+    var out = [];
+    for (var lvl = 2; lvl <= level; lvl++) out.push(creatureDefForLevel(lvl));
+    return out;
+  }
+  // Awal permainan sengaja santai (0,92x). Kecepatan baru terasa naik di
+  // level tinggi, itu pun pelan-pelan saja: +2% per level, mentok 1,15x.
+  function speedFactor() {
+    return 0.92 + Math.min(0.23, Math.max(0, level - 1) * 0.02);
+  }
+  // Batas karakter khusus yang tampil bersamaan, biar layar HP tidak penuh.
+  // Karakter terbaru selalu diprioritaskan; sisanya bergantian.
+  function creatureCap() {
+    return W < 600 ? 6 : 9;
+  }
+
   function targetFishCount() {
-    var base = 9 + level * 2;
+    var base = 8 + level * 2;
     if (W < 600) base -= 2;
-    return Math.min(base, 22);
+    return Math.min(base, 20);
   }
 
   function spawnFish(anywhere) {
@@ -194,8 +253,8 @@
     else { kind = 'big'; r = clamp(player.r * rand(1.5, 2.3), 26, 62); }
 
     var fromLeft = Math.random() < 0.5;
-    var speedBase = kind === 'prey' ? rand(55, 105) : (kind === 'mid' ? rand(45, 80) : rand(38, 66));
-    var speed = speedBase * (1 + (level - 1) * 0.07);
+    var speedBase = kind === 'prey' ? rand(38, 68) : (kind === 'mid' ? rand(32, 54) : rand(26, 44));
+    var speed = speedBase * speedFactor();
     // Hiu ukurannya tetap (tidak ikut membesar tanpa batas), jadi ikan yang
     // sudah tumbuh besar akhirnya bisa berbalik memakan hiu.
     var isShark = kind === 'big' && Math.random() < (hunterMode ? 0.8 : 0.45);
@@ -223,7 +282,7 @@
       x: fromLeft ? -r * 2.4 : W + r * 2.4,
       baseY: rand(120, Math.max(170, H - sandH - 60)),
       y: 0, r: r, kind: 'big', style: SHARK, isShark: true,
-      vx: (fromLeft ? 1 : -1) * rand(52, 78),
+      vx: (fromLeft ? 1 : -1) * rand(34, 48) * speedFactor(),
       dir: fromLeft ? 1 : -1,
       phase: rand(0, Math.PI * 2),
       wobble: rand(6, 12), wobbleSpeed: rand(1.2, 2),
@@ -244,11 +303,49 @@
       type: type, name: isBebek ? 'Bebek' : 'Itik',
       x: anywhere ? rand(W * 0.15, W * 0.85) : (fromLeft ? -r * 2.2 : W + r * 2.2),
       y: rand(140, maxDepth), r: r,
-      vx: (fromLeft ? 1 : -1) * (isBebek ? 92 : 114), vy: 0,
+      vx: (fromLeft ? 1 : -1) * (isBebek ? 70 : 86), vy: 0,
       dir: fromLeft ? 1 : -1,
       phase: rand(0, Math.PI * 2),
       huntCooldown: rand(0.6, 2), bubbleTimer: rand(0.2, 0.8), tilt: 0
     });
+  }
+
+  function spawnCreature(def, anywhere) {
+    var fromLeft = Math.random() < 0.5;
+    var r = rand(def.rMin, def.rMax);
+    var y;
+    if (def.type === 'kepiting' || def.type === 'lobster') y = H - sandH - 24;
+    else if (def.type === 'ubur' || def.type === 'kuda' || def.type === 'bintang') y = rand(150, Math.max(210, H - sandH - 110));
+    else y = rand(140, Math.max(200, H - sandH - 80));
+    creatures.push({
+      type: def.type, name: def.name, points: def.points, color: def.color,
+      variant: def.variant || null,
+      x: anywhere ? rand(W * 0.12, W * 0.88) : (fromLeft ? -r * 2.2 : W + r * 2.2),
+      y: y, r: r, speed: def.speed * rand(0.85, 1.1),
+      vx: (fromLeft ? 1 : -1) * def.speed, vy: 0,
+      dir: fromLeft ? 1 : -1,
+      phase: rand(0, Math.PI * 2), tilt: 0, bubbleTimer: rand(0.4, 1.4)
+    });
+  }
+
+  // Jaga karakter yang sudah terbuka tetap ada di air, dengan batas jumlah
+  // bersamaan supaya tidak menutupi layar. Karakter terbaru selalu ada;
+  // yang lain bergantian mengisi tempat yang kosong.
+  function maintainCreatures(dt) {
+    creatureTimer -= dt;
+    if (creatureTimer > 0) return;
+    creatureTimer = 1.6;
+    var unlocked = unlockedCreatures();
+    if (!unlocked.length) return;
+    var newest = unlocked[unlocked.length - 1];
+    var newestPresent = creatures.some(function (c) { return c.name === newest.name; });
+    if (!newestPresent) { spawnCreature(newest, false); return; }
+    if (creatures.length >= creatureCap()) return;
+    var missing = unlocked.filter(function (def) {
+      return !creatures.some(function (c) { return c.name === def.name; });
+    });
+    if (missing.length) spawnCreature(pick(missing), false);
+    else spawnCreature(pick(unlocked), false);
   }
 
   function spawnCoin() {
@@ -377,8 +474,8 @@
     level = savedLevel;
     score = (level - 1) * 220;
     eaten = 0; elapsed = 0; surviveTick = 0;
-    fishes = []; coins = []; pickups = []; particles = []; floaters = []; ducks = [];
-    spawnTimer = 0; coinTimer = 1.4; bubbleTimer = 3.5; duckTimer = 2;
+    fishes = []; coins = []; pickups = []; particles = []; floaters = []; ducks = []; creatures = [];
+    spawnTimer = 0; coinTimer = 1.4; bubbleTimer = 3.5; duckTimer = 2; creatureTimer = 2;
     player.r = checkpointR;
     hunterMode = player.r >= HUNTER_R; sharksEaten = 0;
     shake = 0; newRecord = false;
@@ -389,6 +486,11 @@
     if (hunterMode) spawnShark(true);
     spawnDuck('bebek', true);
     spawnDuck('itik', true);
+    var unlockedNow = unlockedCreatures();
+    // Karakter terbaru tampil duluan, sisanya mengisi sampai batas layar.
+    unlockedNow.slice().reverse().slice(0, creatureCap()).forEach(function (def) {
+      spawnCreature(def, true);
+    });
     updateHUD();
   }
 
@@ -430,8 +532,10 @@
     updateHUD();
   }
 
-  function gameOver() {
+  function gameOver(killer) {
     state = 'dying'; dieTimer = 0.85; shake = 14;
+    document.getElementById('over-title').textContent =
+      killer === 'hiu' ? 'Dimakan Hiu!' : 'Dimakan Ikan Besar!';
     endJoy(null);
     sfx.die();
     burst(player.x, player.y, '#fdba74', 26, 190);
@@ -466,13 +570,20 @@
         saveCheckpoint();
       }
       bannerBig.textContent = 'Level ' + level + '!';
-      bannerSmall.textContent = 'Tersimpan! Kalau kalah, lanjut dari level ini.';
+      // Setiap naik level selalu ada karakter baru yang diperkenalkan.
+      var newDef = creatureDefForLevel(level);
+      if (newDef) {
+        bannerSmall.textContent = 'Karakter baru: ' + newDef.name + '!';
+        spawnCreature(newDef, false);
+      } else {
+        bannerSmall.textContent = 'Tersimpan! Kalau kalah, lanjut dari level ini.';
+      }
       banner.classList.remove('show');
       void banner.offsetWidth;
       banner.classList.add('show');
       sfx.level();
       burst(player.x, player.y, '#fde047', 22, 170);
-      for (var i = 0; i < 3; i++) spawnFish(false);
+      for (var i = 0; i < 2; i++) spawnFish(false);
     }
     updateHUD();
   }
@@ -582,6 +693,7 @@
       dieTimer -= dt;
       updateFishes(dt, false);
       updateDucks(dt, false);
+      updateCreatures(dt, false);
       if (dieTimer <= 0) showGameOver();
       return;
     }
@@ -593,7 +705,9 @@
       player.dir = Math.cos(time * 0.5) >= 0 ? 1 : -1;
       updateFishes(dt, false);
       updateDucks(dt, false);
+      updateCreatures(dt, false);
       maintainDucks(dt);
+      maintainCreatures(dt);
       if (fishes.length < 9 && Math.random() < dt * 1.5) spawnFish(false);
       return;
     }
@@ -642,6 +756,12 @@
       if (pf.r < player.r * 0.92 && Math.hypot(pf.x - player.x, pf.y - player.y) < player.r * 3.2) { player.mouth = 1; break; }
     }
     if (!player.mouth) {
+      for (var qc = 0; qc < creatures.length; qc++) {
+        var pc = creatures[qc];
+        if (pc.r < player.r * 0.92 && Math.hypot(pc.x - player.x, pc.y - player.y) < player.r * 3.2) { player.mouth = 1; break; }
+      }
+    }
+    if (!player.mouth) {
       for (var qd = 0; qd < ducks.length; qd++) {
         var pd = ducks[qd];
         if (pd.r < player.r * 0.92 && Math.hypot(pd.x - player.x, pd.y - player.y) < player.r * 3.2) { player.mouth = 1; break; }
@@ -652,7 +772,7 @@
     spawnTimer -= dt;
     if (fishes.length < targetFishCount() && spawnTimer <= 0) {
       spawnFish(false);
-      spawnTimer = Math.max(0.35, 1.1 - level * 0.08);
+      spawnTimer = Math.max(0.7, 1.35 - level * 0.04);
     }
     coinTimer -= dt;
     if (coinTimer <= 0) {
@@ -666,9 +786,11 @@
     bubbleTimer -= dt;
     if (bubbleTimer <= 0) { if (pickups.length < 3) spawnBubblePickup(); bubbleTimer = rand(3.5, 6); }
     maintainDucks(dt);
+    maintainCreatures(dt);
 
     updateFishes(dt, true);
     if (state === 'playing') updateDucks(dt, true);
+    if (state === 'playing') updateCreatures(dt, true);
 
     // Koin
     for (var c = coins.length - 1; c >= 0; c--) {
@@ -712,13 +834,13 @@
 
       if (collide && danger && f.isShark && level >= 2 && dist < 280 && dist > 1) {
         // Hanya hiu yang memburu pemain; ikan besar lain cuma lewat
-        f.baseY += clamp(dy, -1, 1) * (16 + level * 3) * dt;
-        if (Math.sign(dx) === f.dir) f.x += Math.sign(dx) * 14 * dt;
+        f.baseY += clamp(dy, -1, 1) * (10 + Math.min(level, 8) * 1.5) * dt;
+        if (Math.sign(dx) === f.dir) f.x += Math.sign(dx) * 8 * dt;
       }
       if (collide && edible && dist < 130 && dist > 1) {
         // Mangsa kabur menjauh
-        f.baseY += (f.y < player.y ? -1 : 1) * 46 * dt;
-        f.x += (f.x < player.x ? -1 : 1) * 30 * dt;
+        f.baseY += (f.y < player.y ? -1 : 1) * 32 * dt;
+        f.x += (f.x < player.x ? -1 : 1) * 20 * dt;
       }
       f.baseY = clamp(f.baseY, 84, Math.max(120, H - sandH - 34));
       f.y = f.baseY + Math.sin(time * f.wobbleSpeed + f.phase) * f.wobble;
@@ -749,16 +871,25 @@
             addScore(pts, f.x, f.y - f.r - 8, '+' + pts, '#ffffff');
           }
           checkHunter();
-        } else if (danger && f.isShark) {
-          // Satu-satunya yang mematikan: dimakan hiu yang lebih besar.
-          if (player.invuln <= 0) { gameOver(); return; }
         } else if (danger) {
-          // Nabrak ikan yang lebih besar: terpental saja, tidak mati.
+          // Kalah hanya kalau benar-benar dimakan: mulut ikan yang lebih
+          // besar (termasuk hiu) sampai ke badan pemain. Nabrak badan atau
+          // ekornya cuma terpental, tidak mati.
+          var mouthX = f.x + f.dir * f.r * 1.08;
+          var mouthY = f.y + f.r * 0.12;
+          var mouthDist = Math.hypot(player.x - mouthX, player.y - mouthY);
+          var inFront = (player.x - f.x) * f.dir > 0;
+          var eatenByMouth = mouthDist < player.r * 0.78 + f.r * 0.38 ||
+            (inFront && dist < f.r * 0.45);
+          if (eatenByMouth && player.invuln <= 0) {
+            gameOver(f.isShark ? 'hiu' : 'ikan');
+            return;
+          }
           if (player.invuln <= 0) {
             var bnx = dist > 1 ? dx / dist : (player.x >= f.x ? 1 : -1);
             var bny = dist > 1 ? dy / dist : 0;
-            player.vx = bnx * 340;
-            player.vy = bny * 300;
+            player.vx = bnx * 260;
+            player.vy = bny * 230;
             player.invuln = 1.1;
             shake = Math.max(shake, 5);
             burst(player.x, player.y, '#ffffff', 10, 110);
@@ -806,7 +937,7 @@
           if (dist < bestDist) { bestDist = dist; target = f; }
         });
       }
-      var speed = d.type === 'bebek' ? 178 : 218;
+      var speed = (d.type === 'bebek' ? 112 : 132) * speedFactor();
       var desiredVx, desiredVy;
       if (target) {
         var dx = target.x - d.x, dy = target.y - d.y;
@@ -870,9 +1001,11 @@
         addScore(pts, d.x, d.y - d.r - 10, '+' + pts + ' ' + d.name + '!', '#fef08a');
         checkHunter();
       } else if (d.r > player.r * 1.08 && player.invuln <= 0) {
-        // Masih lebih kecil: dipatuk sampai terpental (tidak langsung mati).
-        player.vx = (pdx >= 0 ? 1 : -1) * 340;
-        player.vy = (pdy >= 0 ? 1 : -1) * 250;
+        // Nabrak bebek/itik tidak pernah mati, sebesar apa pun mereka:
+        // dipatuk sampai terpental saja. Yang bisa membuat kalah hanya
+        // mulut ikan (termasuk hiu) yang lebih besar.
+        player.vx = (pdx >= 0 ? 1 : -1) * 235;
+        player.vy = (pdy >= 0 ? 1 : -1) * 185;
         player.invuln = 1.3;
         shake = Math.max(shake, 6);
         burst(player.x, player.y, '#ffffff', 10, 110);
@@ -883,6 +1016,96 @@
         var push = (hitDist - pdist) || 1;
         var nx = pdist > 1 ? -pdx / pdist : 1, ny = pdist > 1 ? -pdy / pdist : 0;
         d.x += nx * push * 0.6; d.y += ny * push * 0.6;
+        player.x -= nx * push * 0.4; player.y -= ny * push * 0.4;
+      }
+    }
+  }
+
+  function updateCreatures(dt, collide) {
+    for (var i = creatures.length - 1; i >= 0; i--) {
+      var c = creatures[i];
+      var sf = speedFactor();
+      var pulse = 1;
+      if (c.type === 'ubur') {
+        // Melayang naik-turun sambil berdenyut.
+        pulse = 0.75 + 0.45 * Math.max(0, Math.sin(time * 2.2 + c.phase));
+        c.vy = Math.sin(time * 1.5 + c.phase) * 30;
+      } else if (c.type === 'gurita') {
+        // Menyembur pelan lalu meluncur.
+        pulse = 0.65 + 0.6 * Math.pow(Math.max(0, Math.sin(time * 1.7 + c.phase)), 2);
+        c.vy = Math.sin(time * 1.1 + c.phase) * 24;
+      } else if (c.type === 'kuda') {
+        c.vy = Math.sin(time * 2 + c.phase) * 34;
+      } else if (c.type === 'cumi') {
+        pulse = 0.7 + 0.55 * Math.pow(Math.max(0, Math.sin(time * 1.3 + c.phase)), 3);
+        c.vy = Math.sin(time * 1.4 + c.phase) * 26;
+      } else if (c.type === 'kepiting' || c.type === 'lobster') {
+        // Jalan di dasar laut.
+        var floorY = H - sandH - 24;
+        c.vy = clamp((floorY - c.y) * 2.2, -60, 60);
+      } else if (c.type === 'bintang') {
+        // Melayang pelan sambil berputar kecil.
+        c.vy = Math.sin(time * 1.1 + c.phase) * 22;
+      } else if (c.type === 'buntal') {
+        c.vy = Math.sin(time * 1.7 + c.phase) * 26;
+      } else if (c.type === 'belut') {
+        c.vy = Math.sin(time * 1.9 + c.phase) * 30;
+      } else {
+        // Kura-kura & pari meluncur tenang.
+        c.vy = Math.sin(time * 0.9 + c.phase) * 18;
+      }
+      c.vx = c.dir * c.speed * pulse;
+      c.x += c.vx * sf * dt;
+      c.y += c.vy * sf * dt;
+      // Berbalik arah di tepi supaya karakter baru tetap kelihatan.
+      if (c.x < c.r + 14) { c.x = c.r + 14; c.dir = 1; }
+      if (c.x > W - c.r - 14) { c.x = W - c.r - 14; c.dir = -1; }
+      var minY = 100, maxY = Math.max(minY + 10, H - sandH - 30);
+      c.y = clamp(c.y, minY, maxY);
+      c.tilt += (clamp(c.vy / 260, -0.4, 0.4) * c.dir - c.tilt) * Math.min(1, dt * 5);
+
+      c.bubbleTimer -= dt;
+      if (c.bubbleTimer <= 0) {
+        c.bubbleTimer = rand(0.7, 1.8);
+        ambient.push({
+          x: c.x + c.dir * c.r * 0.7, y: c.y - c.r * 0.5,
+          r: rand(2, 4.5), vy: rand(30, 55), phase: rand(0, 6)
+        });
+      }
+
+      if (!collide || state !== 'playing') continue;
+      var pdx = player.x - c.x, pdy = player.y - c.y;
+      var pdist = Math.hypot(pdx, pdy);
+      var hitDist = player.r * 0.82 + c.r * (c.type === 'pari' ? 1.0 : (c.type === 'belut' ? 0.9 : 0.78));
+      if (pdist >= hitDist) continue;
+
+      if (c.r < player.r * 0.92) {
+        // Pemain lebih besar: karakter ini jadi mangsa.
+        creatures.splice(i, 1);
+        eaten++;
+        player.r = Math.min(58, player.r + c.r * 0.06 + 0.3);
+        player.pulse = 1;
+        burst(c.x, c.y, c.color, 20, 150);
+        burst(c.x, c.y, '#ffffff', 6, 90);
+        sfx.eat(c.r > 20);
+        creatureTimer = Math.max(creatureTimer, 2.5);
+        addScore(c.points, c.x, c.y - c.r - 10, '+' + c.points + ' ' + c.name + '!', '#fef08a');
+        checkHunter();
+      } else if (c.r > player.r * 1.08 && player.invuln <= 0) {
+        // Lebih besar dari pemain: nabrak cuma terpental, tidak mati.
+        var bnx = pdist > 1 ? pdx / pdist : 1;
+        var bny = pdist > 1 ? pdy / pdist : 0;
+        player.vx = bnx * 240;
+        player.vy = bny * 210;
+        player.invuln = 1.0;
+        shake = Math.max(shake, 4);
+        burst(player.x, player.y, '#ffffff', 8, 100);
+        floater(player.x, player.y - player.r - 12, 'Terpental!', '#fecaca');
+        sfx.bump();
+      } else {
+        var push = (hitDist - pdist) || 1;
+        var nx = pdist > 1 ? -pdx / pdist : 1, ny = pdist > 1 ? -pdy / pdist : 0;
+        c.x += nx * push * 0.6; c.y += ny * push * 0.6;
         player.x -= nx * push * 0.4; player.y -= ny * push * 0.4;
       }
     }
@@ -1189,6 +1412,536 @@
     ctx.restore();
   }
 
+
+  function drawCreature(c) {
+    var r = c.r;
+    var edible = state === 'playing' && c.r < player.r * 0.92;
+    var bigger = state === 'playing' && c.r > player.r * 1.08;
+    ctx.save();
+    ctx.translate(c.x, c.y);
+
+    if (edible || bigger || c.variant) {
+      ctx.save();
+      ctx.globalAlpha = (c.variant && !edible && !bigger ? 0.3 : 0.24) +
+        Math.sin(time * 5 + c.phase) * 0.08;
+      ctx.fillStyle = edible ? '#4ade80' : (bigger ? '#f59e0b' : c.variant.color);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, r * (c.type === 'pari' ? 1.9 : 1.45), r * 1.2, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+    if (c.variant) {
+      // Kilau mengelilingi karakter varian biar langsung kelihatan spesial.
+      ctx.save();
+      ctx.fillStyle = c.variant.color;
+      for (var vi = 0; vi < 5; vi++) {
+        var va = time * 1.6 + c.phase + vi * (Math.PI * 2 / 5);
+        ctx.globalAlpha = 0.55 + Math.sin(time * 4 + vi * 1.7) * 0.35;
+        ctx.beginPath();
+        ctx.arc(Math.cos(va) * r * 1.38, Math.sin(va) * r * 1.05, Math.max(2, r * 0.1), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    ctx.rotate(c.type === 'ubur' || c.type === 'kuda' ? Math.sin(time * 1.6 + c.phase) * 0.08 : c.tilt);
+    ctx.scale(c.dir, 1);
+    if (c.variant) {
+      try { ctx.filter = c.variant.filter; } catch (e) {}
+    }
+    ctx.lineCap = 'round';
+
+    function eyes(ex, ey, er, gap) {
+      [-gap, gap].forEach(function (off) {
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(ex + off, ey, er, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#0c2d48';
+        ctx.beginPath(); ctx.arc(ex + off + er * 0.25, ey, er * 0.55, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#fff';
+        ctx.beginPath(); ctx.arc(ex + off + er * 0.45, ey - er * 0.25, er * 0.2, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    function blush(bx, by, br) {
+      ctx.fillStyle = 'rgba(253,164,175,0.85)';
+      ctx.beginPath(); ctx.ellipse(bx, by, br, br * 0.7, 0, 0, Math.PI * 2); ctx.fill();
+    }
+
+    if (c.type === 'ubur') {
+      var squash = 1 + Math.sin(time * 2.2 + c.phase) * 0.09;
+      // Tentakel bergelombang
+      ctx.strokeStyle = 'rgba(244,114,182,0.85)';
+      for (var ti = -2; ti <= 2; ti++) {
+        ctx.lineWidth = r * 0.16;
+        ctx.beginPath();
+        var tx = ti * r * 0.34;
+        ctx.moveTo(tx, r * 0.32);
+        ctx.bezierCurveTo(
+          tx + Math.sin(time * 3 + c.phase + ti) * r * 0.22, r * 0.8,
+          tx - Math.sin(time * 3 + c.phase + ti) * r * 0.22, r * 1.2,
+          tx + Math.sin(time * 3.4 + c.phase + ti * 1.3) * r * 0.3, r * 1.62
+        );
+        ctx.stroke();
+      }
+      // Payung
+      ctx.save();
+      ctx.scale(squash, 2 - squash > 1.12 ? 1.12 : 2 - squash);
+      ctx.fillStyle = 'rgba(249,168,212,0.92)';
+      ctx.beginPath();
+      ctx.arc(0, r * 0.3, r * 1.02, Math.PI, 0);
+      ctx.quadraticCurveTo(r * 0.6, r * 0.52, 0, r * 0.42);
+      ctx.quadraticCurveTo(-r * 0.6, r * 0.52, -r * 1.02, r * 0.3);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.4)';
+      ctx.beginPath(); ctx.ellipse(-r * 0.36, -r * 0.34, r * 0.34, r * 0.2, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(219,39,119,0.35)';
+      [[0.34, -0.3, 0.16], [0.62, 0.02, 0.12], [-0.62, -0.02, 0.11]].forEach(function (sp) {
+        ctx.beginPath(); ctx.arc(r * sp[0], r * sp[1], r * sp[2], 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+      eyes(0, -r * 0.08, r * 0.17, r * 0.34);
+      ctx.strokeStyle = '#9d174d'; ctx.lineWidth = Math.max(1.6, r * 0.08);
+      ctx.beginPath(); ctx.arc(0, r * 0.1, r * 0.16, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+      blush(-r * 0.62, r * 0.12, r * 0.17); blush(r * 0.62, r * 0.12, r * 0.17);
+    } else if (c.type === 'gurita') {
+      // Tentakel pendek di bawah kepala
+      ctx.strokeStyle = '#a855f7';
+      for (var gi = -2.5; gi <= 2.5; gi += 1) {
+        ctx.lineWidth = r * 0.3;
+        ctx.beginPath();
+        var gx = gi * r * 0.3;
+        ctx.moveTo(gx, r * 0.45);
+        ctx.quadraticCurveTo(
+          gx + Math.sin(time * 4 + c.phase + gi * 1.4) * r * 0.24, r * 0.95,
+          gx + Math.sin(time * 4.4 + c.phase + gi) * r * 0.34, r * 1.28
+        );
+        ctx.stroke();
+      }
+      // Kepala bulat
+      ctx.fillStyle = '#c084fc';
+      ctx.beginPath();
+      ctx.ellipse(0, -r * 0.18, r * 1.02, r * 0.92, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.beginPath(); ctx.ellipse(-r * 0.38, -r * 0.62, r * 0.36, r * 0.2, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(126,34,206,0.4)';
+      [[0.55, -0.72, 0.15], [0.8, -0.3, 0.11], [-0.78, -0.34, 0.12]].forEach(function (sp) {
+        ctx.beginPath(); ctx.arc(r * sp[0], r * sp[1], r * sp[2], 0, Math.PI * 2); ctx.fill();
+      });
+      eyes(0, -r * 0.18, r * 0.21, r * 0.38);
+      ctx.fillStyle = '#7e22ce';
+      ctx.beginPath(); ctx.ellipse(0, r * 0.24, r * 0.14, r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+      blush(-r * 0.66, r * 0.16, r * 0.19); blush(r * 0.66, r * 0.16, r * 0.19);
+    } else if (c.type === 'kura') {
+      var flap = Math.sin(time * 3.4 + c.phase) * 0.4;
+      // Sirip/kaki
+      ctx.fillStyle = '#22c55e';
+      [[-0.62, 0.62, 0.7 + flap], [0.55, 0.66, 0.7 - flap], [-0.7, -0.5, -0.7 - flap]].forEach(function (fp) {
+        ctx.save();
+        ctx.translate(r * fp[0], r * fp[1]);
+        ctx.rotate(fp[2]);
+        ctx.beginPath(); ctx.ellipse(r * 0.34, 0, r * 0.42, r * 0.2, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      });
+      // Kepala
+      ctx.fillStyle = '#4ade80';
+      ctx.beginPath(); ctx.arc(r * 1.18, -r * 0.12, r * 0.42, 0, Math.PI * 2); ctx.fill();
+      eyes(r * 1.3, -r * 0.26, r * 0.13, 0.001);
+      ctx.strokeStyle = '#166534'; ctx.lineWidth = Math.max(1.6, r * 0.07);
+      ctx.beginPath(); ctx.arc(r * 1.34, r * 0.02, r * 0.16, 0.1 * Math.PI, 0.7 * Math.PI); ctx.stroke();
+      blush(r * 1.08, r * 0.12, r * 0.14);
+      // Cangkang
+      ctx.fillStyle = '#15803d';
+      ctx.beginPath(); ctx.ellipse(0, 0, r * 1.12, r * 0.8, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#22c55e';
+      ctx.beginPath(); ctx.ellipse(-r * 0.05, -r * 0.08, r * 0.88, r * 0.58, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(20,83,45,0.55)';
+      ctx.lineWidth = Math.max(1.8, r * 0.08);
+      [[-0.42, -0.22, 0.3], [0.28, -0.3, 0.26], [-0.05, 0.24, 0.3], [0.55, 0.18, 0.2]].forEach(function (cell) {
+        ctx.beginPath(); ctx.arc(r * cell[0], r * cell[1], r * cell[2], 0, Math.PI * 2); ctx.stroke();
+      });
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.beginPath(); ctx.ellipse(-r * 0.4, -r * 0.44, r * 0.36, r * 0.16, -0.4, 0, Math.PI * 2); ctx.fill();
+    } else if (c.type === 'kuda') {
+      // Ekor melingkar
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = r * 0.34;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.1, r * 0.9);
+      ctx.bezierCurveTo(r * 0.75, r * 1.25, r * 0.95, r * 0.45, r * 0.35, r * 0.5);
+      ctx.stroke();
+      // Sirip punggung bergetar
+      ctx.fillStyle = 'rgba(251,191,36,0.75)';
+      ctx.save();
+      ctx.translate(-r * 0.52, -r * 0.1);
+      ctx.rotate(Math.sin(time * 14 + c.phase) * 0.35);
+      ctx.beginPath(); ctx.ellipse(-r * 0.3, 0, r * 0.42, r * 0.24, -0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      // Badan melengkung
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = r * 0.78;
+      ctx.beginPath();
+      ctx.moveTo(r * 0.28, -r * 0.95);
+      ctx.bezierCurveTo(-r * 0.45, -r * 0.45, -r * 0.4, r * 0.35, -r * 0.08, r * 0.95);
+      ctx.stroke();
+      // Perut bergaris
+      ctx.strokeStyle = 'rgba(180,83,9,0.5)';
+      ctx.lineWidth = Math.max(1.6, r * 0.1);
+      [-0.45, -0.05, 0.35, 0.7].forEach(function (yy) {
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.42, r * yy);
+        ctx.quadraticCurveTo(r * 0.05, r * (yy + 0.14), r * 0.22, r * yy);
+        ctx.stroke();
+      });
+      // Kepala + moncong tabung
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath(); ctx.arc(r * 0.42, -r * 1.02, r * 0.44, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = r * 0.3;
+      ctx.beginPath();
+      ctx.moveTo(r * 0.72, -r * 0.94);
+      ctx.lineTo(r * 1.28, -r * 0.86);
+      ctx.stroke();
+      // Mahkota kecil
+      ctx.fillStyle = '#f59e0b';
+      [-0.18, 0.05, 0.28].forEach(function (off) {
+        ctx.beginPath();
+        ctx.moveTo(r * (0.42 + off) - r * 0.1, -r * 1.36);
+        ctx.lineTo(r * (0.42 + off), -r * 1.66);
+        ctx.lineTo(r * (0.42 + off) + r * 0.1, -r * 1.36);
+        ctx.closePath(); ctx.fill();
+      });
+      eyes(r * 0.52, -r * 1.12, r * 0.15, 0.001);
+      blush(r * 0.3, -r * 0.78, r * 0.15);
+    } else if (c.type === 'kepiting') {
+      var step = Math.sin(time * 7 + c.phase);
+      // Kaki
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = r * 0.16;
+      [-1, 1].forEach(function (side) {
+        for (var li = 0; li < 3; li++) {
+          var lx = side * r * (0.55 + li * 0.22);
+          ctx.beginPath();
+          ctx.moveTo(lx, r * 0.4);
+          ctx.quadraticCurveTo(
+            lx + side * r * 0.4, r * 0.55 + (li % 2 ? step : -step) * r * 0.1,
+            lx + side * r * 0.55, r * 0.95
+          );
+          ctx.stroke();
+        }
+      });
+      // Capit besar
+      [-1, 1].forEach(function (side) {
+        var wave = Math.sin(time * 3 + c.phase + side) * r * 0.1;
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = r * 0.26;
+        ctx.beginPath();
+        ctx.moveTo(side * r * 0.8, -r * 0.1);
+        ctx.quadraticCurveTo(side * r * 1.3, -r * 0.4, side * r * 1.42, -r * 0.72 + wave);
+        ctx.stroke();
+        ctx.fillStyle = '#f87171';
+        ctx.beginPath(); ctx.arc(side * r * 1.46, -r * 0.84 + wave, r * 0.42, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(side * r * 1.72, -r * 1.08 + wave, r * 0.26, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(127,29,29,0.55)';
+        ctx.lineWidth = Math.max(1.6, r * 0.08);
+        ctx.beginPath();
+        ctx.moveTo(side * r * 1.5, -r * 0.84 + wave);
+        ctx.lineTo(side * r * 1.92, -r * 0.92 + wave);
+        ctx.stroke();
+      });
+      // Badan lebar
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath(); ctx.ellipse(0, 0, r * 1.12, r * 0.72, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.beginPath(); ctx.ellipse(-r * 0.35, -r * 0.34, r * 0.42, r * 0.18, -0.35, 0, Math.PI * 2); ctx.fill();
+      // Tangkai mata
+      ctx.strokeStyle = '#b91c1c';
+      ctx.lineWidth = r * 0.13;
+      [-0.3, 0.3].forEach(function (off) {
+        ctx.beginPath();
+        ctx.moveTo(r * off, -r * 0.55);
+        ctx.lineTo(r * off * 1.25, -r * 0.95);
+        ctx.stroke();
+      });
+      eyes(0, -r * 1.02, r * 0.19, r * 0.38);
+      ctx.strokeStyle = '#7f1d1d'; ctx.lineWidth = Math.max(1.6, r * 0.08);
+      ctx.beginPath(); ctx.arc(0, r * 0.08, r * 0.24, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+      blush(-r * 0.62, r * 0.14, r * 0.18); blush(r * 0.62, r * 0.14, r * 0.18);
+    } else if (c.type === 'cumi') {
+      // Tentakel menjuntai ke belakang
+      ctx.strokeStyle = '#14b8a6';
+      for (var si = -2; si <= 2; si++) {
+        ctx.lineWidth = r * 0.17;
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.55, si * r * 0.2);
+        ctx.bezierCurveTo(
+          -r * 1.05, si * r * 0.3 + Math.sin(time * 4 + c.phase + si) * r * 0.18,
+          -r * 1.4, si * r * 0.36 - Math.sin(time * 4 + c.phase + si) * r * 0.18,
+          -r * 1.72, si * r * 0.42 + Math.sin(time * 4.6 + c.phase + si * 1.2) * r * 0.22
+        );
+        ctx.stroke();
+      }
+      // Sirip di ujung mantel
+      ctx.fillStyle = '#2dd4bf';
+      [-1, 1].forEach(function (side) {
+        ctx.beginPath();
+        ctx.moveTo(r * 0.55, side * r * 0.3);
+        ctx.quadraticCurveTo(r * 1.25, side * r * 0.95, r * 1.5, side * r * 0.55);
+        ctx.quadraticCurveTo(r * 1.05, side * r * 0.28, r * 0.55, side * r * 0.3);
+        ctx.fill();
+      });
+      // Mantel runcing ke depan
+      ctx.fillStyle = '#5eead4';
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.72, 0);
+      ctx.quadraticCurveTo(-r * 0.2, -r * 0.72, r * 0.75, -r * 0.42);
+      ctx.quadraticCurveTo(r * 1.5, -r * 0.1, r * 1.62, 0);
+      ctx.quadraticCurveTo(r * 1.5, r * 0.1, r * 0.75, r * 0.42);
+      ctx.quadraticCurveTo(-r * 0.2, r * 0.72, -r * 0.72, 0);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(13,148,136,0.45)';
+      [[0.15, -0.3, 0.14], [0.55, 0.18, 0.11], [-0.25, 0.22, 0.12]].forEach(function (sp) {
+        ctx.beginPath(); ctx.arc(r * sp[0], r * sp[1], r * sp[2], 0, Math.PI * 2); ctx.fill();
+      });
+      eyes(-r * 0.28, -r * 0.12, r * 0.2, r * 0.001);
+      ctx.strokeStyle = '#115e59'; ctx.lineWidth = Math.max(1.6, r * 0.08);
+      ctx.beginPath(); ctx.arc(-r * 0.28, r * 0.18, r * 0.15, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+      blush(-r * 0.55, r * 0.14, r * 0.16);
+    } else if (c.type === 'bintang') {
+      // Bintang laut oranye melayang sambil berputar pelan.
+      ctx.save();
+      ctx.rotate(Math.sin(time * 0.9 + c.phase) * 0.35);
+      ctx.fillStyle = '#fb923c';
+      ctx.strokeStyle = '#ea580c';
+      ctx.lineWidth = Math.max(2, r * 0.1);
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      for (var bi = 0; bi < 10; bi++) {
+        var ba = -Math.PI / 2 + bi * Math.PI / 5;
+        var brad = bi % 2 === 0 ? r * 1.18 : r * 0.6;
+        var bx = Math.cos(ba) * brad, by = Math.sin(ba) * brad;
+        if (bi === 0) ctx.moveTo(bx, by); else ctx.lineTo(bx, by);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,237,213,0.85)';
+      [[0, -0.78], [-0.72, -0.22], [0.72, -0.22], [-0.45, 0.62], [0.45, 0.62]].forEach(function (sp) {
+        ctx.beginPath(); ctx.arc(r * sp[0], r * sp[1], r * 0.11, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.restore();
+      eyes(0, -r * 0.12, r * 0.17, r * 0.3);
+      ctx.strokeStyle = '#9a3412'; ctx.lineWidth = Math.max(1.6, r * 0.08);
+      ctx.beginPath(); ctx.arc(0, r * 0.12, r * 0.17, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+      blush(-r * 0.48, r * 0.14, r * 0.16); blush(r * 0.48, r * 0.14, r * 0.16);
+    } else if (c.type === 'buntal') {
+      // Ikan buntal hijau berduri pendek, badannya mengembang pelan.
+      var puff = 1 + Math.sin(time * 2.4 + c.phase) * 0.05;
+      ctx.save();
+      ctx.scale(puff, puff);
+      ctx.fillStyle = '#84cc16';
+      for (var pi = 0; pi < 12; pi++) {
+        var pa = pi * Math.PI / 6 + 0.26;
+        var px = Math.cos(pa) * r * 0.94, py = Math.sin(pa) * r * 0.94;
+        ctx.save();
+        ctx.translate(px, py);
+        ctx.rotate(pa);
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.13);
+        ctx.lineTo(r * 0.34, 0);
+        ctx.lineTo(0, r * 0.13);
+        ctx.closePath(); ctx.fill();
+        ctx.restore();
+      }
+      ctx.fillStyle = '#a3e635';
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ecfccb';
+      ctx.beginPath(); ctx.ellipse(r * 0.12, r * 0.48, r * 0.68, r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(77,124,15,0.45)';
+      [[-0.5, -0.42, 0.14], [-0.12, -0.68, 0.11], [0.42, -0.55, 0.12], [-0.68, 0.05, 0.1]].forEach(function (sp) {
+        ctx.beginPath(); ctx.arc(r * sp[0], r * sp[1], r * sp[2], 0, Math.PI * 2); ctx.fill();
+      });
+      // Sirip samping mengepak
+      ctx.fillStyle = 'rgba(132,204,22,0.85)';
+      ctx.save();
+      ctx.translate(-r * 0.25, r * 0.25);
+      ctx.rotate(0.5 + Math.sin(time * 9 + c.phase) * 0.4);
+      ctx.beginPath(); ctx.ellipse(0, r * 0.3, r * 0.18, r * 0.36, 0.3, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+      ctx.restore();
+      eyes(r * 0.3, -r * 0.28, r * 0.18, r * 0.3);
+      // Bibir mungil di depan
+      ctx.strokeStyle = '#4d7c0f'; ctx.lineWidth = Math.max(2, r * 0.1);
+      ctx.beginPath(); ctx.arc(r * 0.88, r * 0.16, r * 0.14, 0, Math.PI * 2); ctx.stroke();
+      blush(r * 0.05, r * 0.12, r * 0.17);
+    } else if (c.type === 'belut') {
+      // Belut biru berenang meliuk-liuk.
+      var wavePts = [];
+      for (var wi = 0; wi < 6; wi++) {
+        wavePts.push({
+          x: r * (-1.75 + wi * 0.55),
+          y: Math.sin(time * 5 + c.phase + wi * 1.15) * r * 0.24
+        });
+      }
+      // Sirip punggung tipis mengikuti liukan badan
+      ctx.strokeStyle = 'rgba(147,197,253,0.75)';
+      ctx.lineWidth = r * 0.2;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      wavePts.forEach(function (pt, idx) {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y - r * 0.3);
+        else ctx.lineTo(pt.x, pt.y - r * 0.3);
+      });
+      ctx.stroke();
+      // Badan panjang
+      ctx.strokeStyle = '#3b82f6';
+      ctx.lineWidth = r * 0.54;
+      ctx.beginPath();
+      wavePts.forEach(function (pt, idx) {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(219,234,254,0.8)';
+      ctx.lineWidth = r * 0.18;
+      ctx.beginPath();
+      wavePts.forEach(function (pt, idx) {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y + r * 0.16);
+        else ctx.lineTo(pt.x, pt.y + r * 0.16);
+      });
+      ctx.stroke();
+      // Kepala
+      var headPt = wavePts[wavePts.length - 1];
+      ctx.fillStyle = '#60a5fa';
+      ctx.beginPath();
+      ctx.ellipse(headPt.x + r * 0.18, headPt.y, r * 0.54, r * 0.4, 0, 0, Math.PI * 2);
+      ctx.fill();
+      eyes(headPt.x + r * 0.34, headPt.y - r * 0.16, r * 0.15, 0.001);
+      ctx.strokeStyle = '#1e40af'; ctx.lineWidth = Math.max(1.6, r * 0.08);
+      ctx.beginPath();
+      ctx.arc(headPt.x + r * 0.48, headPt.y + r * 0.1, r * 0.17, 0.1 * Math.PI, 0.75 * Math.PI);
+      ctx.stroke();
+      blush(headPt.x + r * 0.05, headPt.y + r * 0.18, r * 0.14);
+    } else if (c.type === 'lobster') {
+      var stepL = Math.sin(time * 7 + c.phase);
+      // Kaki kecil di bawah badan
+      ctx.strokeStyle = '#b91c1c';
+      ctx.lineWidth = r * 0.14;
+      for (var li2 = 0; li2 < 3; li2++) {
+        var lx2 = r * (-0.35 + li2 * 0.42);
+        ctx.beginPath();
+        ctx.moveTo(lx2, r * 0.42);
+        ctx.quadraticCurveTo(lx2 + r * 0.18, r * 0.72, lx2 + r * 0.05 + (li2 % 2 ? stepL : -stepL) * r * 0.12, r * 0.95);
+        ctx.stroke();
+      }
+      // Ekor bersegmen di belakang
+      ctx.fillStyle = '#ef4444';
+      for (var ti2 = 0; ti2 < 3; ti2++) {
+        ctx.beginPath();
+        ctx.ellipse(r * (-0.95 - ti2 * 0.34), r * (0.08 + ti2 * 0.1), r * (0.34 - ti2 * 0.05), r * (0.42 - ti2 * 0.06), 0.35, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.ellipse(-r * 2.0, r * 0.42, r * 0.34, r * 0.2, 0.7, 0, Math.PI * 2);
+      ctx.fill();
+      // Antena panjang melengkung ke depan
+      ctx.strokeStyle = '#991b1b';
+      ctx.lineWidth = Math.max(1.8, r * 0.09);
+      [-1, 1].forEach(function (side) {
+        ctx.beginPath();
+        ctx.moveTo(r * 0.95, -r * 0.3);
+        ctx.bezierCurveTo(
+          r * 1.6, -r * (0.75 + side * 0.18),
+          r * 2.15, -r * (0.55 + side * 0.3) + Math.sin(time * 3 + c.phase + side) * r * 0.08,
+          r * 2.5, -r * (0.25 + side * 0.34)
+        );
+        ctx.stroke();
+      });
+      // Badan utama
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath(); ctx.ellipse(0, 0, r * 1.08, r * 0.6, -0.08, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(127,29,29,0.5)';
+      ctx.lineWidth = Math.max(1.6, r * 0.08);
+      [-0.45, -0.05, 0.35].forEach(function (off) {
+        ctx.beginPath();
+        ctx.moveTo(r * off, -r * 0.52);
+        ctx.quadraticCurveTo(r * (off + 0.14), 0, r * off, r * 0.52);
+        ctx.stroke();
+      });
+      ctx.fillStyle = 'rgba(255,255,255,0.3)';
+      ctx.beginPath(); ctx.ellipse(-r * 0.3, -r * 0.34, r * 0.42, r * 0.16, -0.3, 0, Math.PI * 2); ctx.fill();
+      // Capit besar di depan
+      [[1.32, -0.62, 0.46], [1.2, 0.42, 0.38]].forEach(function (claw, idx) {
+        var waveC = Math.sin(time * 3.2 + c.phase + idx * 2) * r * 0.07;
+        ctx.strokeStyle = '#b91c1c';
+        ctx.lineWidth = r * 0.26;
+        ctx.beginPath();
+        ctx.moveTo(r * 0.8, r * (idx === 0 ? -0.25 : 0.3));
+        ctx.quadraticCurveTo(r * 1.05, r * claw[1] * 0.7, r * claw[0], r * claw[1] + waveC);
+        ctx.stroke();
+        ctx.fillStyle = '#ef4444';
+        ctx.beginPath(); ctx.arc(r * claw[0], r * claw[1] + waveC, r * claw[2], 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = 'rgba(127,29,29,0.6)';
+        ctx.lineWidth = Math.max(1.8, r * 0.09);
+        ctx.beginPath();
+        ctx.moveTo(r * claw[0], r * claw[1] + waveC);
+        ctx.lineTo(r * (claw[0] + claw[2] * 0.95), r * claw[1] + waveC - r * 0.08);
+        ctx.stroke();
+      });
+      // Mata bertangkai + senyum
+      ctx.strokeStyle = '#991b1b';
+      ctx.lineWidth = r * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(r * 0.78, -r * 0.42);
+      ctx.lineTo(r * 0.92, -r * 0.78);
+      ctx.stroke();
+      eyes(r * 0.95, -r * 0.86, r * 0.17, 0.001);
+      ctx.strokeStyle = '#7f1d1d'; ctx.lineWidth = Math.max(1.6, r * 0.08);
+      ctx.beginPath(); ctx.arc(r * 0.82, r * 0.05, r * 0.18, 0.1 * Math.PI, 0.75 * Math.PI); ctx.stroke();
+      blush(r * 0.55, r * 0.18, r * 0.15);
+    } else if (c.type === 'pari') {
+      var wing = Math.sin(time * 3 + c.phase) * r * 0.34;
+      // Ekor panjang
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = r * 0.13;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.9, 0);
+      ctx.bezierCurveTo(-r * 1.7, Math.sin(time * 2.4 + c.phase) * r * 0.3,
+        -r * 2.3, -Math.sin(time * 2.4 + c.phase) * r * 0.3, -r * 2.9, Math.sin(time * 2 + c.phase) * r * 0.36);
+      ctx.stroke();
+      // Sayap lebar mengepak
+      ctx.fillStyle = '#93c5fd';
+      ctx.beginPath();
+      ctx.moveTo(r * 1.25, 0);
+      ctx.quadraticCurveTo(r * 0.35, -r * 1.25 - wing, -r * 0.55, -r * 1.55 - wing);
+      ctx.quadraticCurveTo(-r * 0.95, -r * 0.55, -r * 1.05, 0);
+      ctx.quadraticCurveTo(-r * 0.95, r * 0.55, -r * 0.55, r * 1.55 + wing);
+      ctx.quadraticCurveTo(r * 0.35, r * 1.25 + wing, r * 1.25, 0);
+      ctx.fill();
+      ctx.fillStyle = '#bfdbfe';
+      ctx.beginPath(); ctx.ellipse(r * 0.12, 0, r * 0.78, r * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'rgba(37,99,235,0.4)';
+      [[-0.25, -0.75, 0.13], [0.05, 0.8, 0.12], [-0.5, 0.45, 0.1], [0.3, -0.55, 0.1]].forEach(function (sp) {
+        ctx.beginPath(); ctx.arc(r * sp[0], r * sp[1] + (sp[1] < 0 ? -wing * 0.4 : wing * 0.4), r * sp[2], 0, Math.PI * 2); ctx.fill();
+      });
+      eyes(r * 0.78, -r * 0.16, r * 0.15, r * 0.001);
+      ctx.strokeStyle = '#1e40af'; ctx.lineWidth = Math.max(1.6, r * 0.07);
+      ctx.beginPath(); ctx.arc(r * 0.92, r * 0.12, r * 0.18, 0.1 * Math.PI, 0.75 * Math.PI); ctx.stroke();
+      blush(r * 0.6, r * 0.22, r * 0.15);
+    }
+    try { ctx.filter = 'none'; } catch (e) {}
+    ctx.restore();
+
+    // Label nama karakter
+    ctx.save();
+    ctx.font = '900 11px ui-rounded, "Trebuchet MS", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(3,60,100,0.6)';
+    var labelY = c.y - r * (c.type === 'kuda' ? 2.0 : 1.55);
+    ctx.strokeText(c.name, c.x, labelY);
+    ctx.fillStyle = c.variant ? c.variant.label : '#fff';
+    ctx.fillText(c.name, c.x, labelY);
+    ctx.restore();
+  }
+
   var DAY_STOPS = [[76, 195, 247], [14, 165, 233], [3, 105, 161], [7, 89, 133]];
   var NIGHT_STOPS = [[30, 58, 138], [23, 37, 84], [11, 30, 75], [5, 15, 46]];
   var STOP_POS = [0, 0.35, 0.75, 1];
@@ -1423,12 +2176,13 @@
     // Ikan lain (yang besar digambar belakangan agar menonjol)
     var sorted = fishes.slice().sort(function (a, b) { return a.r - b.r; });
     sorted.forEach(function (f) {
-      var danger = f.isShark && f.r > player.r * 1.08 && state === 'playing';
+      var danger = f.r > player.r * 1.08 && state === 'playing';
       var edibleShark = f.isShark && state === 'playing' && f.r < player.r * 0.92;
       var near = Math.hypot(f.x - player.x, f.y - player.y) < 240;
       drawFish(f.x, f.y, f.r, f.dir, Math.sin(time * f.wobbleSpeed + f.phase) * 0.08 * f.dir,
         f.style, f.tail, {
-          angry: f.isShark && f.r > player.r * 1.08,
+          angry: f.r > player.r * 1.08,
+          mouthOpen: danger && near,
           glow: (danger && near) || edibleShark,
           glowColor: edibleShark ? '#facc15' : '#ef4444',
           blush: f.r < player.r * 0.92 && !f.isShark
@@ -1446,6 +2200,7 @@
       }
     });
 
+    creatures.forEach(drawCreature);
     ducks.forEach(drawDuck);
 
     // Pemain
