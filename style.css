@@ -86,23 +86,23 @@
   }
   #hint.faded { opacity: 0; }
 
-  /* ---------- Joystick ---------- */
-  #joy-base, #joy-knob {
+  /* ---------- Joystick kiri & kanan ---------- */
+  .joy-base, .joy-knob {
     position: absolute; border-radius: 50%; pointer-events: none; z-index: 6;
     display: none; transform: translate(-50%, -50%);
   }
-  #joy-base {
-    width: 118px; height: 118px;
+  .joy-base {
+    width: 96px; height: 96px;
     background: rgba(255,255,255,.14);
     border: 2px solid rgba(255,255,255,.45);
   }
-  #joy-knob {
-    width: 54px; height: 54px;
+  .joy-knob {
+    width: 44px; height: 44px;
     background: rgba(255,255,255,.75);
     border: 2px solid rgba(255,255,255,.95);
     box-shadow: 0 4px 14px rgba(3,60,100,.35);
   }
-  #joy-base.on, #joy-knob.on { display: block; }
+  .joy-base.on, .joy-knob.on { display: block; }
 
   /* ---------- Overlay putar HP (landscape saja) ----------
      Hanya untuk HP layar sentuh yang sedang portrait. Desktop (pointer
