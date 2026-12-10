@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://bintangscholz.github.io/little-fish/sitemap.xml
