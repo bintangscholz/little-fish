@@ -57,6 +57,26 @@
     store.set('littleFishCheckpointR', String(checkpointR));
   }
 
+  /* Naik level dibuat jauh lebih pelan: dulu cuma 220 poin (2-3 kali
+     makan langsung naik). Sekarang level awal butuh 500 poin dan tiap
+     level berikutnya makin banyak, mentok 1350 poin per level, jadi
+     tiap level terasa dimainkan dulu, tidak ngebut naik terus. */
+  function levelCost(lvl) {
+    return Math.min(1350, 500 + (lvl - 1) * 80);
+  }
+  function scoreForLevel(lvl) {
+    var s = 0;
+    for (var l = 1; l < lvl; l++) s += levelCost(l);
+    return s;
+  }
+  // Skala skor berubah mengikuti biaya level baru, jadi skor terbaik
+  // lama dinaikkan minimal setara titik awal checkpoint supaya rekor
+  // tidak langsung pecah hanya karena mulai dari level tersimpan.
+  if (best < scoreForLevel(savedLevel)) {
+    best = scoreForLevel(savedLevel);
+    store.set('littleFishHighScore', String(best));
+  }
+
   /* ================= Suara (WebAudio) ================= */
   var audioCtx = null, masterGain = null;
   function ensureAudio() {
@@ -145,7 +165,7 @@
 
   function resize() {
     var prevW = W, prevH = H;
-    var dpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    var dpr = Math.min(window.devicePixelRatio || 1, dprCap());
     W = wrap.clientWidth; H = wrap.clientHeight;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
@@ -194,6 +214,25 @@
   /* ================= Keadaan permainan ================= */
   var state = 'menu'; // menu | playing | paused | dying | over
   var score = 0, level = 1, eaten = 0, elapsed = 0, surviveTick = 0;
+  var nextLevelAt = levelCost(1);
+  /* Penjaga performa: kalau frame terasa berat terus-menerus (misalnya
+     di level atas saat banyak karakter varian tampil), kualitas gambar
+     diturunkan bertahap (resolusi kanvas, filter warna varian, bayangan
+     koin, jumlah partikel) supaya kontrol tetap responsif. Gameplay
+     dan jumlah makhluk tidak berubah. */
+  var perfLevel = 0; // 0 = penuh, 1 = sedang, 2 = ringan
+  var frameMsEma = 16, perfCheckTimer = 0, slowChecks = 0;
+  var bgGradCache = null, sandGradCache = null, bgGradKey = '';
+  function dprCap() {
+    return perfLevel === 0 ? 1.6 : (perfLevel === 1 ? 1.3 : 1);
+  }
+  function applyPerfDpr() {
+    var dpr = Math.min(window.devicePixelRatio || 1, dprCap());
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    bgGradKey = '';
+  }
   var fishes = [], coins = [], pickups = [], particles = [], floaters = [], ambient = [], ducks = [], creatures = [];
   var creatureDeck = [], lastCreatureKey = '';
   var spawnTimer = 0, coinTimer = 1.2, bubbleTimer = 3, duckTimer = 7, creatureTimer = 6;
@@ -264,8 +303,12 @@
     };
   }
   function unlockedCreatures() {
+    // Rotasi dibatasi 14 karakter terakhir yang terbuka: campurannya
+    // tetap terasa, karakter lama makin jarang, dan kerja memilih
+    // karakter tidak ikut membengkak di level yang sangat tinggi.
     var out = [];
-    for (var lvl = 2; lvl <= level; lvl++) out.push(creatureDefForLevel(lvl));
+    var first = Math.max(2, level - 13);
+    for (var lvl = first; lvl <= level; lvl++) out.push(creatureDefForLevel(lvl));
     return out;
   }
   // Awal permainan sengaja santai (0,92x). Kecepatan baru terasa naik di
@@ -278,7 +321,7 @@
   // terbuka, makin banyak campuran yang bisa tampil bersamaan.
   function creatureCap() {
     var unlockedCount = Math.max(0, level - 1);
-    var maxCap = W < 600 ? 5 : 6;
+    var maxCap = W < 600 ? 4 : 5;
     return Math.min(maxCap, Math.max(2, 2 + Math.floor((unlockedCount - 1) / 2)));
   }
 
@@ -476,7 +519,7 @@
     });
   }
   function burst(x, y, color, n, power) {
-    var room = 90 - particles.length;
+    var room = (perfLevel === 2 ? 45 : 90) - particles.length;
     if (room <= 0) return;
     n = Math.min(n, room);
     for (var i = 0; i < n; i++) {
@@ -609,21 +652,38 @@
   }
 
   /* ================= Alur permainan ================= */
+  var elMenuBest = document.getElementById('menu-best');
+  var elMenuLevel = document.getElementById('menu-level');
+  var elMenuLevelWrap = document.getElementById('menu-level-wrap');
+  var elResetLevel = document.getElementById('btn-reset-level');
+  var elPlayLabel = document.getElementById('play-label');
+  var elAgainLabel = document.getElementById('again-label');
+  // HUD hanya ditulis ke DOM kalau nilainya benar-benar berubah, supaya
+  // tidak ada kerja layout/paint sia-sia di tengah permainan.
+  var hudCache = {};
+  function setHudText(el, key, val) {
+    if (hudCache[key] !== val) { hudCache[key] = val; el.textContent = val; }
+  }
   function updateHUD() {
-    elScore.textContent = score;
-    elBest.textContent = Math.max(best, score);
-    elLevel.textContent = level;
-    var inLevel = score % 220;
-    elGrowthFill.style.width = (inLevel / 220 * 100) + '%';
-    elGrowthNext.textContent = hunterMode ? 'Pemburu Hiu' : 'Level ' + (level + 1);
-    document.getElementById('menu-best').textContent = best;
-    document.getElementById('menu-level').textContent = savedLevel;
-    document.getElementById('menu-level-wrap').hidden = savedLevel <= 1;
-    document.getElementById('btn-reset-level').hidden = savedLevel <= 1;
-    document.getElementById('play-label').textContent =
-      savedLevel > 1 ? 'Lanjut Level ' + savedLevel : 'Main';
-    document.getElementById('again-label').textContent =
-      savedLevel > 1 ? 'Lanjut Level ' + savedLevel : 'Main Lagi';
+    setHudText(elScore, 'score', score);
+    setHudText(elBest, 'best', Math.max(best, score));
+    setHudText(elLevel, 'level', level);
+    var cost = levelCost(level);
+    var pct = Math.round(clamp((score - (nextLevelAt - cost)) / cost, 0, 1) * 200) / 2;
+    if (hudCache.growth !== pct) {
+      hudCache.growth = pct;
+      elGrowthFill.style.width = pct + '%';
+    }
+    setHudText(elGrowthNext, 'next', hunterMode ? 'Pemburu Hiu' : 'Level ' + (level + 1));
+    setHudText(elMenuBest, 'menuBest', best);
+    if (hudCache.savedLevel !== savedLevel) {
+      hudCache.savedLevel = savedLevel;
+      elMenuLevel.textContent = savedLevel;
+      elMenuLevelWrap.hidden = savedLevel <= 1;
+      elResetLevel.hidden = savedLevel <= 1;
+      elPlayLabel.textContent = savedLevel > 1 ? 'Lanjut Level ' + savedLevel : 'Main';
+      elAgainLabel.textContent = savedLevel > 1 ? 'Lanjut Level ' + savedLevel : 'Main Lagi';
+    }
   }
 
   function resetWorld(fresh) {
@@ -634,7 +694,8 @@
     // Lanjut dari checkpoint: mulai di awal level tersimpan dengan ukuran
     // ikan saat level itu pertama dicapai, bukan dari level 1.
     level = savedLevel;
-    score = (level - 1) * 220;
+    score = scoreForLevel(level);
+    nextLevelAt = score + levelCost(level);
     eaten = 0; elapsed = 0; surviveTick = 0;
     fishes = []; coins = []; pickups = []; particles = []; floaters = []; ducks = []; creatures = [];
     creatureDeck = []; lastCreatureKey = '';
@@ -762,7 +823,10 @@
   function addScore(n, x, y, label, color) {
     var oldLevel = level;
     score += n;
-    level = Math.floor(score / 220) + 1;
+    while (score >= nextLevelAt) {
+      level++;
+      nextLevelAt += levelCost(level);
+    }
     if (label) floater(x, y, label, color);
     if (level > oldLevel && state === 'playing') {
       if (level > savedLevel) {
@@ -935,7 +999,7 @@
     if (state !== 'paused' && sharkCooldown > 0) sharkCooldown -= dt;
 
     // Gelembung latar
-    if (ambient.length < 16 && Math.random() < dt * 3.5) {
+    if (ambient.length < (perfLevel === 2 ? 8 : 16) && Math.random() < dt * 3.5) {
       ambient.push({ x: rand(6, W - 6), y: H - sandH + rand(0, 20), r: rand(2, 7), vy: rand(22, 58), phase: rand(0, 6) });
     }
     for (var i = ambient.length - 1; i >= 0; i--) {
@@ -988,9 +1052,11 @@
     /* --- Sedang bermain --- */
     elapsed += dt;
     surviveTick += dt;
-    if (surviveTick >= 1) {
-      surviveTick -= 1;
-      addScore(2, 0, 0, null);
+    // Poin bertahan hidup kecil saja (+1 tiap 2 detik) supaya naik
+    // level terutama datang dari makan, bukan dari menunggu.
+    if (surviveTick >= 2) {
+      surviveTick -= 2;
+      addScore(1, 0, 0, null);
     }
     if (player.invuln > 0) player.invuln -= dt;
     if (player.boost > 0) player.boost -= dt;
@@ -1742,7 +1808,10 @@
 
     ctx.rotate(c.type === 'ubur' || c.type === 'kuda' ? Math.sin(time * 1.6 + c.phase) * 0.08 : c.tilt);
     ctx.scale(c.dir, 1);
-    if (c.variant) {
+    // Filter warna varian itu mahal di HP (memaksa render terpisah tiap
+    // karakter tiap frame), jadi hanya dipakai saat performa penuh.
+    // Di mode ringan varian tetap dikenali dari aura + label warnanya.
+    if (c.variant && perfLevel === 0) {
       try { ctx.filter = c.variant.filter; } catch (e) {}
     }
     ctx.lineCap = 'round';
@@ -2243,11 +2312,21 @@
   var STOP_POS = [0, 0.35, 0.75, 1];
 
   function drawBackground() {
-    var grad = ctx.createLinearGradient(0, 0, 0, H);
-    for (var gi = 0; gi < 4; gi++) {
-      grad.addColorStop(STOP_POS[gi], mixRgb(DAY_STOPS[gi], NIGHT_STOPS[gi], nightAmount));
+    // Gradien latar & pasir di-cache dan hanya dibuat ulang saat fase
+    // siang-malam berubah terasa atau ukuran layar berubah, bukan
+    // dibuat baru di setiap frame.
+    var gradKey = Math.round(nightAmount * 40) + ':' + H;
+    if (gradKey !== bgGradKey) {
+      bgGradKey = gradKey;
+      bgGradCache = ctx.createLinearGradient(0, 0, 0, H);
+      for (var gi = 0; gi < 4; gi++) {
+        bgGradCache.addColorStop(STOP_POS[gi], mixRgb(DAY_STOPS[gi], NIGHT_STOPS[gi], nightAmount));
+      }
+      sandGradCache = ctx.createLinearGradient(0, H - sandH, 0, H);
+      sandGradCache.addColorStop(0, mixRgb([253, 230, 138], [180, 130, 70], nightAmount));
+      sandGradCache.addColorStop(1, mixRgb([245, 158, 11], [110, 72, 20], nightAmount));
     }
-    ctx.fillStyle = grad;
+    ctx.fillStyle = bgGradCache;
     ctx.fillRect(0, 0, W, H);
 
     // Sinar matahari memudar saat malam, diganti cahaya bulan yang pucat.
@@ -2289,10 +2368,7 @@
     ctx.closePath(); ctx.fill();
 
     // Pasir
-    var sandGrad = ctx.createLinearGradient(0, H - sandH, 0, H);
-    sandGrad.addColorStop(0, mixRgb([253, 230, 138], [180, 130, 70], nightAmount));
-    sandGrad.addColorStop(1, mixRgb([245, 158, 11], [110, 72, 20], nightAmount));
-    ctx.fillStyle = sandGrad;
+    ctx.fillStyle = sandGradCache;
     ctx.beginPath();
     ctx.moveTo(0, H);
     ctx.lineTo(0, H - sandH + 8);
@@ -2383,7 +2459,7 @@
     ctx.scale(squash, 1);
     ctx.globalAlpha = blink;
     ctx.shadowColor = 'rgba(250,204,21,0.8)';
-    ctx.shadowBlur = 14;
+    ctx.shadowBlur = perfLevel === 0 ? 14 : 0;
     ctx.fillStyle = '#facc15';
     ctx.beginPath(); ctx.arc(0, 0, coin.r, 0, Math.PI * 2); ctx.fill();
     ctx.shadowBlur = 0;
@@ -2438,7 +2514,8 @@
       ctx.beginPath(); ctx.arc(mx + cr[0], my + cr[1], cr[2], 0, Math.PI * 2); ctx.fill();
     });
     // Plankton berkilau di dalam air malam
-    sparkles.forEach(function (sp) {
+    sparkles.forEach(function (sp, spIdx) {
+      if (perfLevel === 2 && spIdx % 2) return;
       var tw = reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(time * 2.2 + sp.phase);
       ctx.globalAlpha = nightAmount * (0.18 + 0.55 * tw);
       ctx.fillStyle = sp.phase > 3.1 ? '#ffffff' : '#a5f3fc';
@@ -2548,8 +2625,29 @@
   function frame(ts) {
     requestAnimationFrame(frame);
     if (!lastTs) lastTs = ts;
-    var dt = Math.min((ts - lastTs) / 1000, 0.05);
+    var rawDt = (ts - lastTs) / 1000;
+    var dt = Math.min(rawDt, 0.05);
     lastTs = ts;
+    // Pantau beban frame asli. Kalau rata-ratanya berat (>24ms) selama
+    // dua pemeriksaan beruntun, turunkan kualitas gambar satu tingkat
+    // supaya permainan tetap responsif, terutama di level atas.
+    if (rawDt > 0 && rawDt < 0.25) {
+      frameMsEma += (rawDt * 1000 - frameMsEma) * 0.05;
+      perfCheckTimer += rawDt;
+      if (perfCheckTimer >= 2) {
+        perfCheckTimer = 0;
+        if (frameMsEma > 24 && perfLevel < 2) {
+          slowChecks++;
+          if (slowChecks >= 2) {
+            perfLevel++;
+            slowChecks = 0;
+            applyPerfDpr();
+          }
+        } else {
+          slowChecks = 0;
+        }
+      }
+    }
     if (dt > 0) update(dt);
     draw();
   }
