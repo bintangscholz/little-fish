@@ -485,11 +485,11 @@
 
   /* ================= Input ================= */
   var keys = {};
-  // Joystick menetap di kiri bawah (layout landscape), tidak menutupi
+  // Joystick menetap di kanan bawah (layout landscape), tidak menutupi
   // area tengah. Seretan di mana pun di layar menggerakkan knob-nya.
   var joy = { active: false, id: null, sx: 0, sy: 0, dx: 0, dy: 0 };
   function joyHome() {
-    return { x: 84, y: Math.max(150, H - 84) };
+    return { x: Math.max(84, W - 84), y: Math.max(150, H - 84) };
   }
   function placeJoystick() {
     var home = joyHome();
@@ -639,7 +639,7 @@
     showOnly(null);
     hud.hidden = false; growthBox.hidden = false;
     var isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    elHint.textContent = isTouch ? 'Joystick kiri bawah: seret layar untuk berenang' : 'WASD / panah / seret mouse untuk berenang';
+    elHint.textContent = isTouch ? 'Joystick kanan bawah: seret layar untuk berenang' : 'WASD / panah / seret mouse untuk berenang';
     elHint.hidden = false;
     elHint.classList.remove('faded');
     setTimeout(function () { elHint.classList.add('faded'); }, 3200);
