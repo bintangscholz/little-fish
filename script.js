@@ -136,6 +136,7 @@
   }
 
   function resize() {
+    var prevW = W, prevH = H;
     var dpr = Math.min(window.devicePixelRatio || 1, 1.75);
     W = wrap.clientWidth; H = wrap.clientHeight;
     canvas.width = Math.round(W * dpr);
@@ -148,8 +149,38 @@
     bgGrad.addColorStop(0.75, '#0369a1');
     bgGrad.addColorStop(1, '#075985');
     buildDecor();
-    player.x = clamp(player.x || W * 0.4, 40, W - 40);
-    player.y = clamp(player.y || H * 0.5, 90, H - sandH - 30);
+    // Layar dilebarkan/diputar mendatar: posisi semua makhluk diskalakan
+    // proporsional ke ukuran baru, jadi yang di kiri tetap di kiri, yang
+    // di bawah tetap di bawah, dan tidak ada yang tertinggal di luar area.
+    var floorY = Math.max(120, H - sandH - 26);
+    if (prevW > 0 && prevH > 0 && (prevW !== W || prevH !== H) &&
+        typeof fishes !== 'undefined' && fishes) {
+      var sx = W / prevW, sy = H / prevH;
+      var move = function (o, inside) {
+        o.x = clamp(o.x * sx, inside ? 24 : -190, inside ? W - 24 : W + 190);
+        o.y = clamp(o.y * sy, 64, floorY);
+      };
+      fishes.forEach(function (f) {
+        f.x = clamp(f.x * sx, -190, W + 190);
+        f.baseY = clamp(f.baseY * sy, 80, floorY);
+        f.y = f.baseY;
+      });
+      ducks.forEach(function (d) { move(d, false); });
+      creatures.forEach(function (c) {
+        move(c, false);
+        if (c.type === 'kepiting' || c.type === 'lobster') c.y = H - sandH - 24;
+      });
+      coins.forEach(function (c) { move(c, true); });
+      pickups.forEach(function (p) { move(p, true); });
+      particles.forEach(function (p) { move(p, true); });
+      floaters.forEach(function (f) { move(f, true); });
+      ambient.forEach(function (a) { move(a, true); });
+      if (player.x) { player.x *= sx; player.y *= sy; }
+      if (typeof joy !== 'undefined' && joy && joy.active) endJoy(null);
+    }
+    player.x = clamp(player.x || W * 0.4, 40, Math.max(41, W - 40));
+    player.y = clamp(player.y || H * 0.5, 64, floorY);
+    if (typeof placeJoystick === 'function' && typeof joy !== 'undefined' && joy) placeJoystick();
   }
 
   /* ================= Keadaan permainan ================= */
@@ -454,7 +485,25 @@
 
   /* ================= Input ================= */
   var keys = {};
-  var joy = { active: false, id: null, ox: 0, oy: 0, dx: 0, dy: 0 };
+  // Joystick menetap di kiri bawah (layout landscape), tidak menutupi
+  // area tengah. Seretan di mana pun di layar menggerakkan knob-nya.
+  var joy = { active: false, id: null, sx: 0, sy: 0, dx: 0, dy: 0 };
+  function joyHome() {
+    return { x: 84, y: Math.max(150, H - 84) };
+  }
+  function placeJoystick() {
+    var home = joyHome();
+    joyBase.style.left = home.x + 'px';
+    joyBase.style.top = home.y + 'px';
+    if (!joy.active) {
+      joyKnob.style.left = home.x + 'px';
+      joyKnob.style.top = home.y + 'px';
+    }
+    var coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+    var show = state === 'playing' && (coarse || joy.active);
+    joyBase.classList.toggle('on', show);
+    joyKnob.classList.toggle('on', show);
+  }
 
   window.addEventListener('keydown', function (e) {
     var k = e.key.toLowerCase();
@@ -482,28 +531,27 @@
     if (state !== 'playing') return;
     var p = pointerPos(e);
     joy.active = true; joy.id = e.pointerId;
-    joy.ox = p.x; joy.oy = p.y; joy.dx = 0; joy.dy = 0;
-    joyBase.style.left = p.x + 'px'; joyBase.style.top = p.y + 'px';
-    joyKnob.style.left = p.x + 'px'; joyKnob.style.top = p.y + 'px';
-    joyBase.classList.add('on'); joyKnob.classList.add('on');
+    joy.sx = p.x; joy.sy = p.y; joy.dx = 0; joy.dy = 0;
+    placeJoystick();
     try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
     e.preventDefault();
   });
   canvas.addEventListener('pointermove', function (e) {
     if (!joy.active || e.pointerId !== joy.id) return;
     var p = pointerPos(e);
-    var dx = p.x - joy.ox, dy = p.y - joy.oy;
+    var dx = p.x - joy.sx, dy = p.y - joy.sy;
     var dist = Math.hypot(dx, dy), max = 52;
     if (dist > max) { dx = dx / dist * max; dy = dy / dist * max; }
     joy.dx = dx / max; joy.dy = dy / max;
-    joyKnob.style.left = (joy.ox + dx) + 'px';
-    joyKnob.style.top = (joy.oy + dy) + 'px';
+    var home = joyHome();
+    joyKnob.style.left = (home.x + dx) + 'px';
+    joyKnob.style.top = (home.y + dy) + 'px';
     e.preventDefault();
   });
   function endJoy(e) {
     if (e && joy.id !== null && e.pointerId !== joy.id) return;
     joy.active = false; joy.id = null; joy.dx = 0; joy.dy = 0;
-    joyBase.classList.remove('on'); joyKnob.classList.remove('on');
+    placeJoystick();
   }
   canvas.addEventListener('pointerup', endJoy);
   canvas.addEventListener('pointercancel', endJoy);
@@ -581,6 +629,7 @@
 
   function showOnly(el) {
     [menuEl, pauseEl, overEl].forEach(function (o) { o.hidden = (o !== el); });
+    placeJoystick();
   }
 
   function startGame(fresh) {
@@ -590,25 +639,57 @@
     showOnly(null);
     hud.hidden = false; growthBox.hidden = false;
     var isTouch = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
-    elHint.textContent = isTouch ? 'Seret layar untuk berenang' : 'WASD / panah / seret mouse untuk berenang';
+    elHint.textContent = isTouch ? 'Joystick kiri bawah: seret layar untuk berenang' : 'WASD / panah / seret mouse untuk berenang';
     elHint.hidden = false;
     elHint.classList.remove('faded');
     setTimeout(function () { elHint.classList.add('faded'); }, 3200);
+    checkOrientation();
+  }
+
+  // Landscape saja: HP portrait = overlay putar + permainan terjeda.
+  // Begitu mendatar, permainan yang terjeda karena portrait lanjut
+  // sendiri. Jeda manual pemain tidak ikut dilanjutkan otomatis.
+  var portraitPhoneMq = window.matchMedia
+    ? window.matchMedia('(orientation: portrait) and (pointer: coarse) and (max-width: 1024px)')
+    : null;
+  var pausedByRotate = false;
+  function isPortraitPhone() {
+    return !!(portraitPhoneMq && portraitPhoneMq.matches);
+  }
+  function checkOrientation() {
+    if (isPortraitPhone()) {
+      if (state === 'playing') {
+        pausedByRotate = true;
+        state = 'paused'; endJoy(null);
+        showOnly(pauseEl);
+      }
+    } else if (pausedByRotate && state === 'paused') {
+      pausedByRotate = false;
+      state = 'playing';
+      showOnly(null);
+    }
+  }
+  if (portraitPhoneMq) {
+    if (portraitPhoneMq.addEventListener) portraitPhoneMq.addEventListener('change', checkOrientation);
+    else if (portraitPhoneMq.addListener) portraitPhoneMq.addListener(checkOrientation);
   }
 
   function pauseGame() {
     if (state !== 'playing') return;
+    pausedByRotate = false;
     state = 'paused'; endJoy(null);
     showOnly(pauseEl);
   }
   function resumeGame() {
-    if (state !== 'paused') return;
+    if (state !== 'paused' || isPortraitPhone()) return;
+    pausedByRotate = false;
     ensureAudio(); sfx.click();
     state = 'playing';
     showOnly(null);
   }
   function toMenu() {
     sfx.click();
+    pausedByRotate = false;
     state = 'menu'; endJoy(null);
     hud.hidden = true; growthBox.hidden = true; elHint.hidden = true;
     resetWorld();
@@ -730,6 +811,58 @@
   }
   renderDayNightBtn();
   btnDayNight.addEventListener('click', toggleDayNight);
+
+  // Layar Lebar: fullscreen + kunci mendatar (kalau HP/browser mendukung).
+  // Posisinya menyesuaikan sendiri lewat resize(): HUD tetap di atas,
+  // area main memenuhi lebar baru, makhluk bergeser proporsional.
+  var wideLabel = document.getElementById('wide-label');
+  var wideBtnHud = document.getElementById('btn-wide-hud');
+  function renderWideBtn() {
+    var wide = !!(document.fullscreenElement || document.webkitFullscreenElement);
+    wideLabel.textContent = wide ? 'Keluar Layar Lebar' : 'Layar Lebar (Mendatar)';
+    wideBtnHud.setAttribute('aria-label', wide ? 'Keluar layar lebar' : 'Layar lebar mendatar');
+  }
+  function wideFallbackNote() {
+    wideLabel.textContent = 'Putar HP mendatar ya';
+    if (state === 'playing') floater(W / 2, 118, 'Putar HP mendatar untuk layar lebar', '#fef08a');
+    setTimeout(renderWideBtn, 2600);
+  }
+  function toggleWide() {
+    ensureAudio(); sfx.click();
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      if (screen.orientation && screen.orientation.unlock) {
+        try { screen.orientation.unlock(); } catch (e) {}
+      }
+      var exit = document.exitFullscreen || document.webkitExitFullscreen;
+      if (exit) { var p = exit.call(document); if (p && p.catch) p.catch(function () {}); }
+      return;
+    }
+    var req = wrap.requestFullscreen || wrap.webkitRequestFullscreen;
+    if (!req) { wideFallbackNote(); return; }
+    var result;
+    try { result = req.call(wrap); } catch (e) { wideFallbackNote(); return; }
+    var lockLandscape = function () {
+      if (screen.orientation && screen.orientation.lock) {
+        var lp = screen.orientation.lock('landscape');
+        if (lp && lp.catch) lp.catch(function () {});
+      }
+      setTimeout(resize, 150);
+    };
+    if (result && result.then) result.then(lockLandscape).catch(wideFallbackNote);
+    else lockLandscape();
+  }
+  document.getElementById('btn-wide').addEventListener('click', toggleWide);
+  document.getElementById('btn-wide-rotate').addEventListener('click', toggleWide);
+  wideBtnHud.addEventListener('click', toggleWide);
+  document.addEventListener('fullscreenchange', function () {
+    renderWideBtn();
+    setTimeout(resize, 120);
+  });
+  document.addEventListener('webkitfullscreenchange', function () {
+    renderWideBtn();
+    setTimeout(resize, 120);
+  });
+  renderWideBtn();
   document.getElementById('btn-play').addEventListener('click', function () { startGame(false); });
   document.getElementById('btn-reset-level').addEventListener('click', function () { startGame(true); });
   document.getElementById('btn-again').addEventListener('click', function () { startGame(false); });
@@ -2386,8 +2519,10 @@
     draw();
   }
 
-  window.addEventListener('resize', resize);
-  window.addEventListener('orientationchange', function () { setTimeout(resize, 120); });
+  window.addEventListener('resize', function () { resize(); checkOrientation(); });
+  window.addEventListener('orientationchange', function () {
+    setTimeout(function () { resize(); checkOrientation(); }, 120);
+  });
 
   resize();
   resetWorld();
