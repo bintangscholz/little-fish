@@ -130,7 +130,7 @@
     for (var m = 0; m < 14; m++) {
       shells.push({ x: rand(8, W - 8), y: rand(8, sandH - 10), r: rand(3, 6), color: pick(['#fda4af', '#fde68a', '#fff', '#fbcfe8']) });
     }
-    for (var sp = 0; sp < 52; sp++) {
+    for (var sp = 0; sp < 32; sp++) {
       sparkles.push({ x: rand(6, W - 6), y: rand(14, Math.max(80, H - sandH - 30)), r: rand(1.1, 2.6), phase: rand(0, Math.PI * 2) });
     }
   }
@@ -156,7 +156,8 @@
   var state = 'menu'; // menu | playing | paused | dying | over
   var score = 0, level = 1, eaten = 0, elapsed = 0, surviveTick = 0;
   var fishes = [], coins = [], pickups = [], particles = [], floaters = [], ambient = [], ducks = [], creatures = [];
-  var spawnTimer = 0, coinTimer = 1.2, bubbleTimer = 3, duckTimer = 1, creatureTimer = 2;
+  var spawnTimer = 0, coinTimer = 1.2, bubbleTimer = 3, duckTimer = 7, creatureTimer = 6;
+  var sharkCooldown = 0;
   var hunterMode = false, sharksEaten = 0;
   var HUNTER_R = 34; // ukuran pemain untuk mulai bisa memburu hiu
   var shake = 0, dieTimer = 0, time = 0, newRecord = false;
@@ -232,22 +233,33 @@
   function speedFactor() {
     return 0.92 + Math.min(0.23, Math.max(0, level - 1) * 0.02);
   }
-  // Batas karakter khusus yang tampil bersamaan, biar layar HP tidak penuh.
-  // Karakter terbaru selalu diprioritaskan; sisanya bergantian.
+  // Jumlah di layar dibuat standar saja supaya ringan di HP: karakter
+  // khusus maksimal 2-3 ekor, dan yang diprioritaskan karakter terbaru.
+  // Karakter lama hanya sesekali lewat, tidak ikut memenuhi layar.
   function creatureCap() {
-    return W < 600 ? 6 : 9;
+    return W < 600 ? 2 : 3;
   }
 
+  // Ikan juga dibatasi dan ditambah bertahap. Naik level hanya menambah
+  // sedikit, bukan langsung banyak.
   function targetFishCount() {
-    var base = 8 + level * 2;
-    if (W < 600) base -= 2;
-    return Math.min(base, 20);
+    var base = W < 600 ? 6 : 8;
+    return base + Math.min(3, Math.floor((level - 1) / 3));
+  }
+
+  // Hiu paling banyak 1 ekor di mode biasa dan 2 ekor saat mode Pemburu
+  // Hiu. Jeda kemunculannya diatur lewat sharkCooldown.
+  function sharkCount() {
+    return fishes.filter(function (f) { return f.isShark; }).length;
+  }
+  function sharkCap() {
+    return hunterMode ? 2 : 1;
   }
 
   function spawnFish(anywhere) {
     var roll = Math.random();
     var r, kind;
-    var bigChance = Math.min(0.16 + level * 0.02, 0.34);
+    var bigChance = Math.min(0.14 + level * 0.015, 0.28);
     if (roll < 0.55) { kind = 'prey'; r = clamp(player.r * rand(0.42, 0.85), 8, 40); }
     else if (roll < 1 - bigChance) { kind = 'mid'; r = clamp(player.r * rand(0.95, 1.35), 13, 52); }
     else { kind = 'big'; r = clamp(player.r * rand(1.5, 2.3), 26, 62); }
@@ -257,8 +269,12 @@
     var speed = speedBase * speedFactor();
     // Hiu ukurannya tetap (tidak ikut membesar tanpa batas), jadi ikan yang
     // sudah tumbuh besar akhirnya bisa berbalik memakan hiu.
-    var isShark = kind === 'big' && Math.random() < (hunterMode ? 0.8 : 0.45);
-    if (isShark) r = rand(28, 40);
+    var isShark = kind === 'big' && sharkCount() < sharkCap() &&
+      sharkCooldown <= 0 && Math.random() < (hunterMode ? 0.35 : 0.2);
+    if (isShark) {
+      r = rand(28, 40);
+      sharkCooldown = hunterMode ? 6 : 11;
+    }
     var style = isShark ? SHARK : pick(FISH_STYLES);
     fishes.push({
       x: anywhere ? rand(40, W - 40) : (fromLeft ? -r * 2.4 : W + r * 2.4),
@@ -275,7 +291,10 @@
     f.y = f.baseY;
   }
 
-  function spawnShark(small) {
+  function spawnShark(small, force) {
+    if (sharkCount() >= sharkCap()) return false;
+    if (!force && sharkCooldown > 0) return false;
+    sharkCooldown = hunterMode ? 6 : 11;
     var fromLeft = Math.random() < 0.5;
     var r = small ? rand(27, 30) : rand(28, 40);
     fishes.push({
@@ -289,6 +308,7 @@
       tail: rand(0, 6)
     });
     fishes[fishes.length - 1].y = fishes[fishes.length - 1].baseY;
+    return true;
   }
 
   // Bebek: kuning, badan bulat, lebih besar. Itik: putih-cokelat, leher
@@ -317,8 +337,10 @@
     if (def.type === 'kepiting' || def.type === 'lobster') y = H - sandH - 24;
     else if (def.type === 'ubur' || def.type === 'kuda' || def.type === 'bintang') y = rand(150, Math.max(210, H - sandH - 110));
     else y = rand(140, Math.max(200, H - sandH - 80));
+    var isNewest = def.level === level;
     creatures.push({
       type: def.type, name: def.name, points: def.points, color: def.color,
+      level: def.level, life: isNewest ? rand(22, 30) : rand(12, 18), exiting: false,
       variant: def.variant || null,
       x: anywhere ? rand(W * 0.12, W * 0.88) : (fromLeft ? -r * 2.2 : W + r * 2.2),
       y: y, r: r, speed: def.speed * rand(0.85, 1.1),
@@ -328,24 +350,23 @@
     });
   }
 
-  // Jaga karakter yang sudah terbuka tetap ada di air, dengan batas jumlah
-  // bersamaan supaya tidak menutupi layar. Karakter terbaru selalu ada;
-  // yang lain bergantian mengisi tempat yang kosong.
+  // Karakter terbaru level ini yang utama. Karakter lama tidak dijaga
+  // selalu ada: hanya ada peluang kecil untuk lewat sesekali kalau masih
+  // ada tempat kosong, jadi layar tetap lega.
   function maintainCreatures(dt) {
     creatureTimer -= dt;
     if (creatureTimer > 0) return;
-    creatureTimer = 1.6;
+    creatureTimer = rand(6, 9);
     var unlocked = unlockedCreatures();
-    if (!unlocked.length) return;
+    if (!unlocked.length || creatures.length >= creatureCap()) return;
     var newest = unlocked[unlocked.length - 1];
     var newestPresent = creatures.some(function (c) { return c.name === newest.name; });
     if (!newestPresent) { spawnCreature(newest, false); return; }
-    if (creatures.length >= creatureCap()) return;
-    var missing = unlocked.filter(function (def) {
+    if (unlocked.length < 2 || Math.random() > 0.2) return;
+    var missingOld = unlocked.slice(0, -1).filter(function (def) {
       return !creatures.some(function (c) { return c.name === def.name; });
     });
-    if (missing.length) spawnCreature(pick(missing), false);
-    else spawnCreature(pick(unlocked), false);
+    if (missingOld.length) spawnCreature(pick(missingOld), false);
   }
 
   function spawnCoin() {
@@ -361,6 +382,9 @@
     });
   }
   function burst(x, y, color, n, power) {
+    var room = 90 - particles.length;
+    if (room <= 0) return;
+    n = Math.min(n, room);
     for (var i = 0; i < n; i++) {
       var a = rand(0, Math.PI * 2), s = rand(30, power || 130);
       particles.push({
@@ -475,22 +499,22 @@
     score = (level - 1) * 220;
     eaten = 0; elapsed = 0; surviveTick = 0;
     fishes = []; coins = []; pickups = []; particles = []; floaters = []; ducks = []; creatures = [];
-    spawnTimer = 0; coinTimer = 1.4; bubbleTimer = 3.5; duckTimer = 2; creatureTimer = 2;
+    spawnTimer = 1.1; coinTimer = 2; bubbleTimer = 5; duckTimer = 7; creatureTimer = 7;
+    sharkCooldown = 8;
     player.r = checkpointR;
     hunterMode = player.r >= HUNTER_R; sharksEaten = 0;
     shake = 0; newRecord = false;
     player.x = W * 0.38; player.y = H * 0.48;
     player.vx = 0; player.vy = 0; player.dir = 1; player.angle = 0;
     player.invuln = 1.6; player.boost = 0; player.pulse = 0;
-    for (var i = 0; i < 8; i++) spawnFish(true);
-    if (hunterMode) spawnShark(true);
+    // Awalnya sedikit dulu, sisanya masuk satu-satu lewat timer spawn.
+    var initialFish = (W < 600 ? 4 : 5) - (hunterMode ? 1 : 0);
+    for (var i = 0; i < initialFish; i++) spawnFish(true);
+    if (hunterMode) spawnShark(true, true);
     spawnDuck('bebek', true);
-    spawnDuck('itik', true);
     var unlockedNow = unlockedCreatures();
-    // Karakter terbaru tampil duluan, sisanya mengisi sampai batas layar.
-    unlockedNow.slice().reverse().slice(0, creatureCap()).forEach(function (def) {
-      spawnCreature(def, true);
-    });
+    // Hanya karakter terbaru yang tampil di awal; yang lama jarang lewat.
+    if (unlockedNow.length) spawnCreature(unlockedNow[unlockedNow.length - 1], true);
     updateHUD();
   }
 
@@ -574,7 +598,13 @@
       var newDef = creatureDefForLevel(level);
       if (newDef) {
         bannerSmall.textContent = 'Karakter baru: ' + newDef.name + '!';
+        // Karakter lama berenang pergi, digantikan karakter baru level ini.
+        creatures.forEach(function (c) {
+          c.exiting = true;
+          c.dir = c.x < W / 2 ? -1 : 1;
+        });
         spawnCreature(newDef, false);
+        creatureTimer = Math.max(creatureTimer, 7);
       } else {
         bannerSmall.textContent = 'Tersimpan! Kalau kalah, lanjut dari level ini.';
       }
@@ -583,7 +613,7 @@
       banner.classList.add('show');
       sfx.level();
       burst(player.x, player.y, '#fde047', 22, 170);
-      for (var i = 0; i < 2; i++) spawnFish(false);
+      spawnTimer = Math.max(spawnTimer, 1.2);
     }
     updateHUD();
   }
@@ -601,8 +631,9 @@
     banner.classList.add('show');
     sfx.level();
     burst(player.x, player.y, '#fde047', 26, 190);
-    spawnShark(true);
-    spawnShark();
+    // Satu hiu dulu; hiu kedua baru boleh menyusul sesekali.
+    if (sharkCount() === 0) spawnShark(true, true);
+    else sharkCooldown = Math.max(sharkCooldown, 5);
   }
 
   function toggleMute() {
@@ -661,8 +692,10 @@
       else if (nightAmount > nightTarget) nightAmount = Math.max(nightTarget, nightAmount - nightStep);
     }
 
+    if (state !== 'paused' && sharkCooldown > 0) sharkCooldown -= dt;
+
     // Gelembung latar
-    if (ambient.length < 26 && Math.random() < dt * 6) {
+    if (ambient.length < 16 && Math.random() < dt * 3.5) {
       ambient.push({ x: rand(6, W - 6), y: H - sandH + rand(0, 20), r: rand(2, 7), vy: rand(22, 58), phase: rand(0, 6) });
     }
     for (var i = ambient.length - 1; i >= 0; i--) {
@@ -708,7 +741,7 @@
       updateCreatures(dt, false);
       maintainDucks(dt);
       maintainCreatures(dt);
-      if (fishes.length < 9 && Math.random() < dt * 1.5) spawnFish(false);
+      if (fishes.length < (W < 600 ? 5 : 6) && Math.random() < dt * 0.55) spawnFish(false);
       return;
     }
 
@@ -772,19 +805,20 @@
     spawnTimer -= dt;
     if (fishes.length < targetFishCount() && spawnTimer <= 0) {
       spawnFish(false);
-      spawnTimer = Math.max(0.7, 1.35 - level * 0.04);
+      spawnTimer = Math.max(1.25, 1.9 - level * 0.03);
     }
     coinTimer -= dt;
     if (coinTimer <= 0) {
       if (hunterMode) {
-        // Sudah besar: tidak ada koin lagi, yang datang hiu untuk dimakan.
-        var sharkCount = fishes.filter(function (f) { return f.isShark; }).length;
-        if (sharkCount < 2) spawnShark();
-      } else if (coins.length < 5) spawnCoin();
-      coinTimer = rand(2.2, 4);
+        // Sudah besar: tidak ada koin lagi. Hiu tetap dibatasi maksimal
+        // dua, dan yang kedua hanya sesekali menyusul.
+        var sharksNow = sharkCount();
+        if (sharksNow === 0 || (sharksNow === 1 && Math.random() < 0.3)) spawnShark();
+      } else if (coins.length < 3) spawnCoin();
+      coinTimer = rand(3.2, 5.2);
     }
     bubbleTimer -= dt;
-    if (bubbleTimer <= 0) { if (pickups.length < 3) spawnBubblePickup(); bubbleTimer = rand(3.5, 6); }
+    if (bubbleTimer <= 0) { if (pickups.length < 2) spawnBubblePickup(); bubbleTimer = rand(5, 8); }
     maintainDucks(dt);
     maintainCreatures(dt);
 
@@ -915,11 +949,13 @@
   function maintainDucks(dt) {
     duckTimer -= dt;
     if (duckTimer > 0) return;
-    duckTimer = 1.4;
-    ['bebek', 'itik'].forEach(function (type) {
-      var present = ducks.some(function (d) { return d.type === type; });
-      if (!present) spawnDuck(type, false);
-    });
+    duckTimer = 6;
+    // Satu-satu saja masuknya, tidak bebek dan itik bersamaan.
+    var types = ['bebek', 'itik'];
+    for (var i = 0; i < types.length; i++) {
+      var present = ducks.some(function (d) { return d.type === types[i]; });
+      if (!present) { spawnDuck(types[i], false); break; }
+    }
   }
 
   function updateDucks(dt, collide) {
@@ -971,7 +1007,7 @@
       // Gelembung napas dari paruh, tanda mereka benar-benar di dalam air.
       d.bubbleTimer -= dt;
       if (d.bubbleTimer <= 0) {
-        d.bubbleTimer = rand(0.35, 0.95);
+        d.bubbleTimer = rand(0.7, 1.4);
         ambient.push({
           x: d.x + d.dir * d.r * 1.25, y: d.y - d.r * 0.55,
           r: rand(2, 4.5), vy: rand(34, 62), phase: rand(0, 6)
@@ -1024,6 +1060,11 @@
   function updateCreatures(dt, collide) {
     for (var i = creatures.length - 1; i >= 0; i--) {
       var c = creatures[i];
+      if (c.life > 0) c.life -= dt;
+      if (c.life <= 0 && !c.exiting) {
+        c.exiting = true;
+        c.dir = c.x < W / 2 ? -1 : 1;
+      }
       var sf = speedFactor();
       var pulse = 1;
       if (c.type === 'ubur') {
@@ -1054,19 +1095,27 @@
         // Kura-kura & pari meluncur tenang.
         c.vy = Math.sin(time * 0.9 + c.phase) * 18;
       }
-      c.vx = c.dir * c.speed * pulse;
+      c.vx = c.dir * (c.exiting ? Math.max(c.speed, 58) : c.speed * pulse);
       c.x += c.vx * sf * dt;
       c.y += c.vy * sf * dt;
-      // Berbalik arah di tepi supaya karakter baru tetap kelihatan.
-      if (c.x < c.r + 14) { c.x = c.r + 14; c.dir = 1; }
-      if (c.x > W - c.r - 14) { c.x = W - c.r - 14; c.dir = -1; }
+      if (c.exiting) {
+        // Waktunya habis: berenang keluar layar, tidak menetap selamanya.
+        if ((c.dir > 0 && c.x - c.r * 2.6 > W) || (c.dir < 0 && c.x + c.r * 2.6 < 0)) {
+          creatures.splice(i, 1);
+          continue;
+        }
+      } else {
+        // Berbalik arah di tepi supaya karakter baru tetap kelihatan.
+        if (c.x < c.r + 14) { c.x = c.r + 14; c.dir = 1; }
+        if (c.x > W - c.r - 14) { c.x = W - c.r - 14; c.dir = -1; }
+      }
       var minY = 100, maxY = Math.max(minY + 10, H - sandH - 30);
       c.y = clamp(c.y, minY, maxY);
       c.tilt += (clamp(c.vy / 260, -0.4, 0.4) * c.dir - c.tilt) * Math.min(1, dt * 5);
 
       c.bubbleTimer -= dt;
       if (c.bubbleTimer <= 0) {
-        c.bubbleTimer = rand(0.7, 1.8);
+        c.bubbleTimer = rand(1.2, 2.4);
         ambient.push({
           x: c.x + c.dir * c.r * 0.7, y: c.y - c.r * 0.5,
           r: rand(2, 4.5), vy: rand(30, 55), phase: rand(0, 6)
@@ -1088,7 +1137,7 @@
         burst(c.x, c.y, c.color, 20, 150);
         burst(c.x, c.y, '#ffffff', 6, 90);
         sfx.eat(c.r > 20);
-        creatureTimer = Math.max(creatureTimer, 2.5);
+        creatureTimer = Math.max(creatureTimer, c.level === level ? 5 : 8);
         addScore(c.points, c.x, c.y - c.r - 10, '+' + c.points + ' ' + c.name + '!', '#fef08a');
         checkHunter();
       } else if (c.r > player.r * 1.08 && player.invuln <= 0) {
