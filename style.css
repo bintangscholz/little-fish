@@ -132,7 +132,7 @@
     padding: 16px;
     background: rgba(4, 60, 100, .28);
   }
-  .overlay[hidden], #hud[hidden], #growth[hidden], #hint[hidden] { display: none !important; }
+  .overlay[hidden], #hud[hidden], #growth[hidden], #hint[hidden], .btn[hidden], #menu-level-wrap[hidden] { display: none !important; }
   .panel {
     width: min(430px, 100%);
     max-height: calc(100dvh - 32px);
@@ -171,7 +171,7 @@
   }
   .howto .dot { flex: none; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; }
   .howto .dot svg { width: 22px; height: 22px; }
-  .dot-green { background: #dcfce7; } .dot-red { background: #fee2e2; } .dot-gold { background: #fef9c3; }
+  .dot-green { background: #dcfce7; } .dot-red { background: #fee2e2; } .dot-gold { background: #fef9c3; } .dot-sky { background: #e0f2fe; }
 
   .best-line { margin: 14px 0 0; font-size: 14px; font-weight: 800; color: #0369a1; }
   .best-line b { color: #ea580c; font-variant-numeric: tabular-nums; }
