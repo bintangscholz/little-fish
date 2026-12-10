@@ -19,6 +19,9 @@
     <div class="chip" id="best-chip"><span class="label">Terbaik</span><span class="value" id="hud-best">0</span></div>
     <div class="chip" id="level-chip"><span class="label">Level</span><span class="value" id="hud-level">1</span></div>
     <div class="hud-spacer"></div>
+    <button class="icon-btn" id="btn-wide-hud" type="button" aria-label="Layar lebar mendatar">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+    </button>
     <button class="icon-btn" id="btn-daynight" type="button" aria-label="Ganti jadi malam"></button>
     <button class="icon-btn" id="btn-mute" type="button" aria-label="Matikan suara"></button>
     <button class="icon-btn" id="btn-restart" type="button" aria-label="Ulang permainan">
@@ -44,7 +47,7 @@
 
   <!-- Menu utama -->
   <div class="overlay" id="menu">
-    <div class="panel">
+    <div class="panel panel-menu">
       <svg class="menu-fish" viewBox="0 0 220 130" aria-hidden="true">
         <path d="M52 65 L14 34 Q26 65 14 96 Z" fill="#ea580c"/>
         <path d="M48 65 Q78 22 132 22 Q178 22 202 58 Q206 65 202 72 Q178 108 132 108 Q78 108 48 65Z" fill="#fb923c"/>
@@ -92,7 +95,11 @@
         <span id="play-label">Main</span>
       </button>
       <button class="btn btn-soft" id="btn-reset-level" type="button" hidden>Mulai dari Level 1</button>
-      <p class="controls-note">HP: seret layar (joystick) &nbsp;•&nbsp; Komputer: WASD / tombol panah / seret mouse<br/>Spasi atau P untuk jeda &nbsp;•&nbsp; Tombol bulan / N: ganti siang–malam</p>
+      <button class="btn btn-soft" id="btn-wide" type="button">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+        <span id="wide-label">Layar Lebar (Mendatar)</span>
+      </button>
+      <p class="controls-note">HP: seret layar (joystick) &nbsp;•&nbsp; Komputer: WASD / tombol panah / seret mouse<br/>Spasi atau P untuk jeda &nbsp;•&nbsp; Tombol bulan / N: ganti siang–malam<br/>Layar sempit? Pencet <b>Layar Lebar</b> atau putar HP mendatar, area mainnya ikut melebar.</p>
     </div>
   </div>
 
@@ -127,6 +134,24 @@
         <span id="again-label">Main Lagi</span>
       </button>
       <button class="btn btn-soft" id="btn-over-menu" type="button">Kembali ke Menu</button>
+    </div>
+  </div>
+
+  <!-- Portrait di HP: game landscape saja, ajak memutar perangkat -->
+  <div id="rotate-overlay" role="alertdialog" aria-label="Putar HP kamu untuk main landscape">
+    <div>
+      <svg class="rotate-icon" viewBox="0 0 96 96" fill="none" aria-hidden="true">
+        <rect x="34" y="14" width="28" height="52" rx="6" fill="rgba(255,255,255,.16)" stroke="#fff" stroke-width="4"/>
+        <circle cx="48" cy="58" r="3" fill="#fff"/>
+        <path d="M18 78a34 34 0 0 0 30 12" stroke="#fde047" stroke-width="5" stroke-linecap="round"/>
+        <path d="M12 66l6 13 12-5z" fill="#fde047"/>
+      </svg>
+      <h2>Putar HP kamu untuk main landscape</h2>
+      <p>Little Fish dirancang mendatar supaya area mainnya lebar. Permainan terjeda selama HP tegak dan lanjut sendiri begitu mendatar.</p>
+      <button class="btn btn-play" id="btn-wide-rotate" type="button" style="width:auto">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>
+        Layar Lebar
+      </button>
     </div>
   </div>
 </div>
