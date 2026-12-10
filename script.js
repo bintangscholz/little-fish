@@ -20,6 +20,7 @@
   var joyKnob = document.getElementById('joy-knob');
   var banner = document.getElementById('level-banner');
   var bannerBig = document.getElementById('banner-big');
+  var bannerSmall = document.getElementById('banner-small');
   var btnMute = document.getElementById('btn-mute');
 
   var ICON_SOUND_ON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6.5 9H3v6h3.5L11 19z" fill="currentColor" stroke="none"/><path d="M15 9.5a4 4 0 0 1 0 5"/><path d="M17.5 7a7.5 7.5 0 0 1 0 10"/></svg>';
@@ -32,6 +33,18 @@
   };
   var best = parseInt(store.get('littleFishHighScore', '0'), 10) || 0;
   var muted = store.get('littleFishMuted', '0') === '1';
+  // Checkpoint level: level tertinggi yang pernah dicapai tersimpan, jadi
+  // permainan berikutnya lanjut dari level itu, bukan ulang dari level 1.
+  var savedLevel = parseInt(store.get('littleFishLevel', '1'), 10) || 1;
+  if (savedLevel < 1) savedLevel = 1;
+  if (savedLevel > 200) savedLevel = 200;
+  var checkpointR = parseFloat(store.get('littleFishCheckpointR', ''));
+  if (!(checkpointR >= 18)) checkpointR = Math.min(46, 18 + (savedLevel - 1) * 4);
+  if (checkpointR > 58) checkpointR = 58;
+  function saveCheckpoint() {
+    store.set('littleFishLevel', String(savedLevel));
+    store.set('littleFishCheckpointR', String(checkpointR));
+  }
 
   /* ================= Suara (WebAudio) ================= */
   var audioCtx = null, masterGain = null;
@@ -64,6 +77,8 @@
     coin: function () { tone(1180, 0.1, 'square', 0.07); tone(1560, 0.16, 'square', 0.07, null, 0.07); },
     bubble: function () { tone(700, 0.2, 'sine', 0.18, 1500); },
     level: function () { [523, 659, 784, 1046].forEach(function (f, i) { tone(f, 0.22, 'triangle', 0.2, null, i * 0.09); }); },
+    quack: function () { tone(340, 0.14, 'sawtooth', 0.1, 190); tone(320, 0.16, 'sawtooth', 0.1, 170, 0.16); },
+    bump: function () { tone(190, 0.18, 'triangle', 0.24, 95); tone(120, 0.22, 'sine', 0.18, 70, 0.02); },
     die: function () { tone(420, 0.7, 'sawtooth', 0.16, 70); tone(210, 0.8, 'triangle', 0.2, 55, 0.05); }
   };
   function renderMute() {
@@ -124,8 +139,10 @@
   /* ================= Keadaan permainan ================= */
   var state = 'menu'; // menu | playing | paused | dying | over
   var score = 0, level = 1, eaten = 0, elapsed = 0, surviveTick = 0;
-  var fishes = [], coins = [], pickups = [], particles = [], floaters = [], ambient = [];
-  var spawnTimer = 0, coinTimer = 1.2, bubbleTimer = 3;
+  var fishes = [], coins = [], pickups = [], particles = [], floaters = [], ambient = [], ducks = [];
+  var spawnTimer = 0, coinTimer = 1.2, bubbleTimer = 3, duckTimer = 1;
+  var hunterMode = false, sharksEaten = 0;
+  var HUNTER_R = 34; // ukuran pemain untuk mulai bisa memburu hiu
   var shake = 0, dieTimer = 0, time = 0, newRecord = false;
 
   var player = {
@@ -161,11 +178,15 @@
     var fromLeft = Math.random() < 0.5;
     var speedBase = kind === 'prey' ? rand(55, 105) : (kind === 'mid' ? rand(45, 80) : rand(38, 66));
     var speed = speedBase * (1 + (level - 1) * 0.07);
-    var style = (kind === 'big' && Math.random() < 0.45) ? SHARK : pick(FISH_STYLES);
+    // Hiu ukurannya tetap (tidak ikut membesar tanpa batas), jadi ikan yang
+    // sudah tumbuh besar akhirnya bisa berbalik memakan hiu.
+    var isShark = kind === 'big' && Math.random() < (hunterMode ? 0.8 : 0.45);
+    if (isShark) r = rand(28, 40);
+    var style = isShark ? SHARK : pick(FISH_STYLES);
     fishes.push({
       x: anywhere ? rand(40, W - 40) : (fromLeft ? -r * 2.4 : W + r * 2.4),
       baseY: rand(96, Math.max(140, H - sandH - 46)),
-      y: 0, r: r, kind: kind, style: style,
+      y: 0, r: r, kind: kind, style: style, isShark: isShark,
       vx: (fromLeft ? 1 : -1) * speed,
       dir: fromLeft ? 1 : -1,
       phase: rand(0, Math.PI * 2),
@@ -175,6 +196,40 @@
     });
     var f = fishes[fishes.length - 1];
     f.y = f.baseY;
+  }
+
+  function spawnShark(small) {
+    var fromLeft = Math.random() < 0.5;
+    var r = small ? rand(27, 30) : rand(28, 40);
+    fishes.push({
+      x: fromLeft ? -r * 2.4 : W + r * 2.4,
+      baseY: rand(120, Math.max(170, H - sandH - 60)),
+      y: 0, r: r, kind: 'big', style: SHARK, isShark: true,
+      vx: (fromLeft ? 1 : -1) * rand(52, 78),
+      dir: fromLeft ? 1 : -1,
+      phase: rand(0, Math.PI * 2),
+      wobble: rand(6, 12), wobbleSpeed: rand(1.2, 2),
+      tail: rand(0, 6)
+    });
+    fishes[fishes.length - 1].y = fishes[fishes.length - 1].baseY;
+  }
+
+  // Bebek: kuning, badan bulat, lebih besar. Itik: putih-cokelat, leher
+  // panjang, lebih kecil dan lincah. Keduanya berenang di permukaan dan
+  // sesekali menyelam untuk memakan ikan yang lebih kecil dari mereka.
+  function spawnDuck(type, anywhere) {
+    var isBebek = type === 'bebek';
+    var fromLeft = Math.random() < 0.5;
+    var r = isBebek ? rand(21, 25) : rand(14, 17);
+    ducks.push({
+      type: type, name: isBebek ? 'Bebek' : 'Itik',
+      x: anywhere ? rand(W * 0.15, W * 0.85) : (fromLeft ? -r * 2.2 : W + r * 2.2),
+      y: 88, r: r,
+      vx: (fromLeft ? 1 : -1) * (isBebek ? rand(38, 52) : rand(52, 70)),
+      dir: fromLeft ? 1 : -1,
+      phase: rand(0, Math.PI * 2),
+      state: 'swim', diveTimer: rand(3.5, 7), diveTime: 0, target: null, tilt: 0
+    });
   }
 
   function spawnCoin() {
@@ -281,19 +336,39 @@
     elLevel.textContent = level;
     var inLevel = score % 220;
     elGrowthFill.style.width = (inLevel / 220 * 100) + '%';
-    elGrowthNext.textContent = 'Level ' + (level + 1);
+    elGrowthNext.textContent = hunterMode ? 'Pemburu Hiu' : 'Level ' + (level + 1);
     document.getElementById('menu-best').textContent = best;
+    document.getElementById('menu-level').textContent = savedLevel;
+    document.getElementById('menu-level-wrap').hidden = savedLevel <= 1;
+    document.getElementById('btn-reset-level').hidden = savedLevel <= 1;
+    document.getElementById('play-label').textContent =
+      savedLevel > 1 ? 'Lanjut Level ' + savedLevel : 'Main';
+    document.getElementById('again-label').textContent =
+      savedLevel > 1 ? 'Lanjut Level ' + savedLevel : 'Main Lagi';
   }
 
-  function resetWorld() {
-    score = 0; level = 1; eaten = 0; elapsed = 0; surviveTick = 0;
-    fishes = []; coins = []; pickups = []; particles = []; floaters = [];
-    spawnTimer = 0; coinTimer = 1.4; bubbleTimer = 3.5;
+  function resetWorld(fresh) {
+    if (fresh) {
+      savedLevel = 1; checkpointR = 18;
+      saveCheckpoint();
+    }
+    // Lanjut dari checkpoint: mulai di awal level tersimpan dengan ukuran
+    // ikan saat level itu pertama dicapai, bukan dari level 1.
+    level = savedLevel;
+    score = (level - 1) * 220;
+    eaten = 0; elapsed = 0; surviveTick = 0;
+    fishes = []; coins = []; pickups = []; particles = []; floaters = []; ducks = [];
+    spawnTimer = 0; coinTimer = 1.4; bubbleTimer = 3.5; duckTimer = 2;
+    player.r = checkpointR;
+    hunterMode = player.r >= HUNTER_R; sharksEaten = 0;
     shake = 0; newRecord = false;
     player.x = W * 0.38; player.y = H * 0.48;
-    player.vx = 0; player.vy = 0; player.r = 18; player.dir = 1; player.angle = 0;
+    player.vx = 0; player.vy = 0; player.dir = 1; player.angle = 0;
     player.invuln = 1.6; player.boost = 0; player.pulse = 0;
     for (var i = 0; i < 8; i++) spawnFish(true);
+    if (hunterMode) spawnShark(true);
+    spawnDuck('bebek', true);
+    spawnDuck('itik', true);
     updateHUD();
   }
 
@@ -301,9 +376,9 @@
     [menuEl, pauseEl, overEl].forEach(function (o) { o.hidden = (o !== el); });
   }
 
-  function startGame() {
+  function startGame(fresh) {
     ensureAudio(); sfx.click();
-    resetWorld();
+    resetWorld(fresh === true);
     state = 'playing';
     showOnly(null);
     hud.hidden = false; growthBox.hidden = false;
@@ -365,7 +440,13 @@
     level = Math.floor(score / 220) + 1;
     if (label) floater(x, y, label, color);
     if (level > oldLevel && state === 'playing') {
+      if (level > savedLevel) {
+        savedLevel = level;
+        checkpointR = player.r;
+        saveCheckpoint();
+      }
       bannerBig.textContent = 'Level ' + level + '!';
+      bannerSmall.textContent = 'Tersimpan! Kalau kalah, lanjut dari level ini.';
       banner.classList.remove('show');
       void banner.offsetWidth;
       banner.classList.add('show');
@@ -376,6 +457,23 @@
     updateHUD();
   }
 
+  // Ikan sudah cukup besar: berhenti mengejar koin, mulai memburu hiu.
+  function checkHunter() {
+    if (hunterMode || state !== 'playing' || player.r < HUNTER_R) return;
+    hunterMode = true;
+    coins.forEach(function (c) { burst(c.x, c.y, '#fde047', 8, 90); });
+    coins = [];
+    bannerBig.textContent = 'Pemburu Hiu!';
+    bannerSmall.textContent = 'Kamu sudah besar, makan hiu untuk +150 poin!';
+    banner.classList.remove('show');
+    void banner.offsetWidth;
+    banner.classList.add('show');
+    sfx.level();
+    burst(player.x, player.y, '#fde047', 26, 190);
+    spawnShark(true);
+    spawnShark();
+  }
+
   function toggleMute() {
     muted = !muted;
     store.set('littleFishMuted', muted ? '1' : '0');
@@ -383,12 +481,13 @@
     if (!muted) { ensureAudio(); sfx.click(); }
   }
 
-  document.getElementById('btn-play').addEventListener('click', startGame);
-  document.getElementById('btn-again').addEventListener('click', startGame);
+  document.getElementById('btn-play').addEventListener('click', function () { startGame(false); });
+  document.getElementById('btn-reset-level').addEventListener('click', function () { startGame(true); });
+  document.getElementById('btn-again').addEventListener('click', function () { startGame(false); });
   document.getElementById('btn-resume').addEventListener('click', resumeGame);
   document.getElementById('btn-pause').addEventListener('click', function () { ensureAudio(); sfx.click(); pauseGame(); });
-  document.getElementById('btn-restart').addEventListener('click', startGame);
-  document.getElementById('btn-pause-restart').addEventListener('click', startGame);
+  document.getElementById('btn-restart').addEventListener('click', function () { startGame(false); });
+  document.getElementById('btn-pause-restart').addEventListener('click', function () { startGame(false); });
   document.getElementById('btn-pause-menu').addEventListener('click', toMenu);
   document.getElementById('btn-over-menu').addEventListener('click', toMenu);
   btnMute.addEventListener('click', toggleMute);
@@ -431,6 +530,7 @@
     if (state === 'dying') {
       dieTimer -= dt;
       updateFishes(dt, false);
+      updateDucks(dt, false);
       if (dieTimer <= 0) showGameOver();
       return;
     }
@@ -441,6 +541,8 @@
       player.x = W * 0.5 + Math.sin(time * 0.5) * Math.min(60, W * 0.08);
       player.dir = Math.cos(time * 0.5) >= 0 ? 1 : -1;
       updateFishes(dt, false);
+      updateDucks(dt, false);
+      maintainDucks(dt);
       if (fishes.length < 9 && Math.random() < dt * 1.5) spawnFish(false);
       return;
     }
@@ -488,6 +590,12 @@
       var pf = fishes[q];
       if (pf.r < player.r * 0.92 && Math.hypot(pf.x - player.x, pf.y - player.y) < player.r * 3.2) { player.mouth = 1; break; }
     }
+    if (!player.mouth) {
+      for (var qd = 0; qd < ducks.length; qd++) {
+        var pd = ducks[qd];
+        if (pd.r < player.r * 0.92 && Math.hypot(pd.x - player.x, pd.y - player.y) < player.r * 3.2) { player.mouth = 1; break; }
+      }
+    }
 
     // Munculkan ikan / koin / gelembung
     spawnTimer -= dt;
@@ -496,11 +604,20 @@
       spawnTimer = Math.max(0.35, 1.1 - level * 0.08);
     }
     coinTimer -= dt;
-    if (coinTimer <= 0) { if (coins.length < 5) spawnCoin(); coinTimer = rand(2.2, 4); }
+    if (coinTimer <= 0) {
+      if (hunterMode) {
+        // Sudah besar: tidak ada koin lagi, yang datang hiu untuk dimakan.
+        var sharkCount = fishes.filter(function (f) { return f.isShark; }).length;
+        if (sharkCount < 2) spawnShark();
+      } else if (coins.length < 5) spawnCoin();
+      coinTimer = rand(2.2, 4);
+    }
     bubbleTimer -= dt;
     if (bubbleTimer <= 0) { if (pickups.length < 3) spawnBubblePickup(); bubbleTimer = rand(3.5, 6); }
+    maintainDucks(dt);
 
     updateFishes(dt, true);
+    if (state === 'playing') updateDucks(dt, true);
 
     // Koin
     for (var c = coins.length - 1; c >= 0; c--) {
@@ -542,8 +659,8 @@
       var dx = player.x - f.x, dy = player.y - f.y;
       var dist = Math.hypot(dx, dy);
 
-      if (collide && danger && level >= 2 && dist < 280 && dist > 1) {
-        // Predator perlahan memburu pemain
+      if (collide && danger && f.isShark && level >= 2 && dist < 280 && dist > 1) {
+        // Hanya hiu yang memburu pemain; ikan besar lain cuma lewat
         f.baseY += clamp(dy, -1, 1) * (16 + level * 3) * dt;
         if (Math.sign(dx) === f.dir) f.x += Math.sign(dx) * 14 * dt;
       }
@@ -566,15 +683,42 @@
         if (edible) {
           fishes.splice(i, 1);
           eaten++;
-          var pts = Math.round(10 + f.r * 1.1);
-          player.r = Math.min(46, player.r + f.r * 0.045 + 0.25);
+          var pts = f.isShark ? 150 : Math.round(10 + f.r * 1.1);
+          player.r = Math.min(58, player.r + f.r * 0.06 + 0.3);
           player.pulse = 1;
-          burst(f.x, f.y, f.style.body, 14, 140);
+          burst(f.x, f.y, f.style.body, f.isShark ? 30 : 14, f.isShark ? 210 : 140);
           burst(f.x, f.y, '#ffffff', 6, 90);
           sfx.eat(f.r > 20);
-          addScore(pts, f.x, f.y - f.r - 8, '+' + pts, '#ffffff');
-        } else if (danger) {
+          if (f.isShark) {
+            sharksEaten++;
+            shake = Math.max(shake, 7);
+            sfx.level();
+            addScore(pts, f.x, f.y - f.r - 8, '+150 HIU!', '#fde047');
+          } else {
+            addScore(pts, f.x, f.y - f.r - 8, '+' + pts, '#ffffff');
+          }
+          checkHunter();
+        } else if (danger && f.isShark) {
+          // Satu-satunya yang mematikan: dimakan hiu yang lebih besar.
           if (player.invuln <= 0) { gameOver(); return; }
+        } else if (danger) {
+          // Nabrak ikan yang lebih besar: terpental saja, tidak mati.
+          if (player.invuln <= 0) {
+            var bnx = dist > 1 ? dx / dist : (player.x >= f.x ? 1 : -1);
+            var bny = dist > 1 ? dy / dist : 0;
+            player.vx = bnx * 340;
+            player.vy = bny * 300;
+            player.invuln = 1.1;
+            shake = Math.max(shake, 5);
+            burst(player.x, player.y, '#ffffff', 10, 110);
+            floater(player.x, player.y - player.r - 12, 'Terpental!', '#fecaca');
+            sfx.bump();
+          } else {
+            var bpush = (hitDist - dist) || 1;
+            var bpx = dist > 1 ? -dx / dist : 1, bpy = dist > 1 ? -dy / dist : 0;
+            f.x += bpx * bpush * 0.7; f.baseY += bpy * bpush * 0.7;
+            player.x -= bpx * bpush * 0.3; player.y -= bpy * bpush * 0.3;
+          }
         } else {
           // Ukuran mirip: saling dorong, tidak ada yang dimakan
           var push = (hitDist - dist) || 1;
@@ -582,6 +726,108 @@
           f.x += nx * push * 0.7; f.baseY += ny * push * 0.7;
           player.x -= nx * push * 0.3; player.y -= ny * push * 0.3;
         }
+      }
+    }
+  }
+
+  function maintainDucks(dt) {
+    duckTimer -= dt;
+    if (duckTimer > 0) return;
+    duckTimer = 1.4;
+    ['bebek', 'itik'].forEach(function (type) {
+      var present = ducks.some(function (d) { return d.type === type; });
+      if (!present) spawnDuck(type, false);
+    });
+  }
+
+  function updateDucks(dt, collide) {
+    for (var i = ducks.length - 1; i >= 0; i--) {
+      var d = ducks[i];
+      var surfaceY = 88 + Math.sin(time * 2 + d.phase) * 4;
+
+      if (d.state === 'swim') {
+        d.x += d.vx * dt;
+        d.y += (surfaceY - d.y) * Math.min(1, dt * 3);
+        d.tilt += (0 - d.tilt) * Math.min(1, dt * 5);
+        d.diveTimer -= dt;
+        if (d.diveTimer <= 0) {
+          // Cari ikan yang lebih kecil untuk dimakan.
+          var bestFish = null, bestDist = 560;
+          fishes.forEach(function (f) {
+            if (f.r >= d.r * 0.9 || f.isShark) return;
+            var dist = Math.hypot(f.x - d.x, f.y - d.y);
+            if (dist < bestDist) { bestDist = dist; bestFish = f; }
+          });
+          if (bestFish) { d.target = bestFish; d.state = 'dive'; d.diveTime = 0; }
+          else d.diveTimer = rand(2, 4);
+        }
+      } else if (d.state === 'dive') {
+        d.diveTime += dt;
+        var t = d.target;
+        if (!t || fishes.indexOf(t) < 0 || d.diveTime > 3.5) {
+          d.state = 'return'; d.target = null;
+        } else {
+          var dx = t.x - d.x, dy = t.y - d.y;
+          var distT = Math.hypot(dx, dy) || 1;
+          var speed = d.type === 'bebek' ? 200 : 238;
+          d.x += dx / distT * speed * dt;
+          d.y += dy / distT * speed * dt;
+          if (Math.abs(dx) > 8) d.dir = dx > 0 ? 1 : -1;
+          d.tilt = clamp(dy / 160, -0.7, 0.7) * d.dir;
+          if (distT < d.r * 0.75 + t.r * 0.45) {
+            fishes.splice(fishes.indexOf(t), 1);
+            burst(t.x, t.y, '#ffffff', 10, 100);
+            floater(d.x, d.y - d.r - 10, 'Nyam!', '#fef08a');
+            if (state === 'playing') sfx.quack();
+            d.state = 'return'; d.target = null;
+          }
+        }
+      } else { // return: naik lagi ke permukaan
+        d.x += d.vx * dt;
+        d.dir = d.vx > 0 ? 1 : -1;
+        var dyUp = surfaceY - d.y;
+        d.y += clamp(dyUp, -175 * dt, 175 * dt);
+        d.tilt += (-0.25 * d.dir - d.tilt) * Math.min(1, dt * 5);
+        if (Math.abs(dyUp) < 7) { d.state = 'swim'; d.diveTimer = rand(4, 8); }
+      }
+
+      if (d.state !== 'dive' && ((d.vx > 0 && d.x - d.r * 2.4 > W) || (d.vx < 0 && d.x + d.r * 2.4 < 0))) {
+        ducks.splice(i, 1);
+        continue;
+      }
+      if (!collide || state !== 'playing') continue;
+
+      var pdx = player.x - d.x, pdy = player.y - d.y;
+      var pdist = Math.hypot(pdx, pdy);
+      var hitDist = player.r * 0.82 + d.r * 0.78;
+      if (pdist >= hitDist) continue;
+
+      if (d.r < player.r * 0.92) {
+        // Pemain sudah lebih besar: bebek/itik jadi mangsa.
+        ducks.splice(i, 1);
+        eaten++;
+        var pts = d.type === 'bebek' ? 75 : 45;
+        player.r = Math.min(58, player.r + d.r * 0.07 + 0.3);
+        player.pulse = 1;
+        burst(d.x, d.y, d.type === 'bebek' ? '#fde047' : '#ffffff', 20, 160);
+        sfx.quack(); sfx.eat(true);
+        addScore(pts, d.x, d.y - d.r - 10, '+' + pts + ' ' + d.name + '!', '#fef08a');
+        checkHunter();
+      } else if (d.r > player.r * 1.08 && player.invuln <= 0) {
+        // Masih lebih kecil: dipatuk sampai terpental (tidak langsung mati).
+        player.vx = (pdx >= 0 ? 1 : -1) * 340;
+        player.vy = 230;
+        player.invuln = 1.3;
+        shake = Math.max(shake, 6);
+        burst(player.x, player.y, '#ffffff', 10, 110);
+        floater(player.x, player.y - player.r - 12, 'Dipatuk ' + d.name + '!', '#fecaca');
+        sfx.quack();
+        d.state = 'return'; d.target = null;
+      } else {
+        var push = (hitDist - pdist) || 1;
+        var nx = pdist > 1 ? -pdx / pdist : 1, ny = pdist > 1 ? -pdy / pdist : 0;
+        d.x += nx * push * 0.6;
+        player.x -= nx * push * 0.4; player.y -= ny * push * 0.4;
       }
     }
   }
@@ -600,7 +846,7 @@
     if (opts.glow) {
       ctx.save();
       ctx.globalAlpha = 0.3 + Math.sin(time * 5) * 0.1;
-      ctx.fillStyle = '#ef4444';
+      ctx.fillStyle = opts.glowColor || '#ef4444';
       ctx.beginPath(); ctx.ellipse(0, 0, L * 1.25, Bh * 1.3, 0, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
@@ -749,6 +995,158 @@
   }
 
   var PLAYER_STYLE = { body: '#fb923c', fin: '#ea580c', belly: '#ffedd5', pattern: 'stripes', stripe: '#c2410c' };
+
+  function drawDuck(d) {
+    var isBebek = d.type === 'bebek';
+    var r = d.r;
+    var body = isBebek ? '#fde047' : '#fff7ed';
+    var wing = isBebek ? '#facc15' : '#c98a4b';
+    var head = isBebek ? '#fde047' : '#ffffff';
+    var beak = isBebek ? '#f97316' : '#fb923c';
+    var danger = state === 'playing' && d.r > player.r * 1.08;
+    var edible = state === 'playing' && d.r < player.r * 0.92;
+
+    // Riak air saat berenang di permukaan
+    if (d.state === 'swim') {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+      ctx.lineWidth = 2;
+      for (var ri = 0; ri < 2; ri++) {
+        var rp = ((time * 0.7 + d.phase + ri * 0.5) % 1);
+        ctx.globalAlpha = 0.55 * (1 - rp);
+        ctx.beginPath();
+        ctx.ellipse(d.x, d.y + r * 0.62, r * (0.9 + rp * 0.9), r * 0.22 * (0.9 + rp * 0.9), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(d.x, d.y);
+    ctx.rotate(d.tilt);
+    ctx.scale(d.dir, 1);
+
+    if (danger || edible) {
+      ctx.save();
+      ctx.globalAlpha = 0.26 + Math.sin(time * 5) * 0.09;
+      ctx.fillStyle = danger ? '#f59e0b' : '#4ade80';
+      ctx.beginPath(); ctx.ellipse(0, 0, r * 1.55, r * 1.15, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+
+    // Kaki mengayuh di bawah badan
+    ctx.fillStyle = '#f97316';
+    [-0.25, 0.3].forEach(function (off, idx) {
+      var kick = Math.sin(time * 9 + d.phase + idx * Math.PI) * r * 0.22;
+      ctx.beginPath();
+      ctx.ellipse(r * off + kick, r * 0.82, r * 0.3, r * 0.13, kick * 0.02, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Ekor terangkat
+    ctx.fillStyle = wing;
+    ctx.beginPath();
+    ctx.moveTo(-r * 0.95, -r * 0.1);
+    ctx.quadraticCurveTo(-r * 1.45, -r * 0.75, -r * 1.25, -r * 0.95);
+    ctx.quadraticCurveTo(-r * 0.95, -r * 0.55, -r * 0.7, -r * 0.35);
+    ctx.closePath(); ctx.fill();
+
+    // Leher itik lebih panjang dari bebek
+    var headX = isBebek ? r * 0.82 : r * 1.02;
+    var headY = isBebek ? -r * 0.78 : -r * 1.12;
+    var headR = isBebek ? r * 0.52 : r * 0.46;
+    ctx.strokeStyle = head;
+    ctx.lineWidth = r * (isBebek ? 0.52 : 0.4);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(r * 0.55, -r * 0.25);
+    ctx.quadraticCurveTo(r * 0.85, -r * 0.6, headX, headY + headR * 0.4);
+    ctx.stroke();
+
+    // Badan
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, r * 1.18, r * 0.78, -0.06, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.45)';
+    ctx.beginPath();
+    ctx.ellipse(r * 0.25, r * 0.42, r * 0.72, r * 0.34, -0.08, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sayap
+    ctx.fillStyle = wing;
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.18, -r * 0.05, r * 0.68, r * 0.4, -0.28 + Math.sin(time * 3 + d.phase) * 0.05, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(0,0,0,0.12)';
+    ctx.lineWidth = Math.max(1.4, r * 0.06);
+    ctx.beginPath();
+    ctx.ellipse(-r * 0.18, -r * 0.02, r * 0.5, r * 0.26, -0.28, 0.2, Math.PI * 0.95);
+    ctx.stroke();
+
+    // Kepala + jambul bebek / topi cokelat itik
+    ctx.fillStyle = head;
+    ctx.beginPath(); ctx.arc(headX, headY, headR, 0, Math.PI * 2); ctx.fill();
+    if (isBebek) {
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = r * 0.13;
+      ctx.beginPath();
+      ctx.moveTo(headX - headR * 0.2, headY - headR * 0.85);
+      ctx.quadraticCurveTo(headX + headR * 0.1, headY - headR * 1.45, headX + headR * 0.55, headY - headR * 1.1);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#b45309';
+      ctx.beginPath();
+      ctx.arc(headX - headR * 0.08, headY - headR * 0.32, headR * 0.78, Math.PI * 1.02, Math.PI * 1.98);
+      ctx.closePath(); ctx.fill();
+    }
+
+    // Paruh
+    ctx.fillStyle = beak;
+    ctx.beginPath();
+    ctx.ellipse(headX + headR * 0.95, headY + headR * 0.22, headR * 0.62, headR * 0.3, 0.08, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(154,52,18,0.55)';
+    ctx.lineWidth = Math.max(1.2, r * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(headX + headR * 0.45, headY + headR * 0.28);
+    ctx.quadraticCurveTo(headX + headR * 0.95, headY + headR * 0.42, headX + headR * 1.5, headY + headR * 0.24);
+    ctx.stroke();
+
+    // Mata (galak kalau masih lebih besar dari pemain)
+    var eyeX = headX + headR * 0.28, eyeY = headY - headR * 0.18;
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(eyeX, eyeY, headR * 0.34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#0c2d48';
+    ctx.beginPath(); ctx.arc(eyeX + headR * 0.1, eyeY, headR * 0.18, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(eyeX + headR * 0.16, eyeY - headR * 0.07, headR * 0.07, 0, Math.PI * 2); ctx.fill();
+    if (danger) {
+      ctx.strokeStyle = '#7f1d1d';
+      ctx.lineWidth = Math.max(2, r * 0.09);
+      ctx.beginPath();
+      ctx.moveTo(eyeX - headR * 0.42, eyeY - headR * 0.55);
+      ctx.lineTo(eyeX + headR * 0.4, eyeY - headR * 0.28);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(253,164,175,0.8)';
+    ctx.beginPath();
+    ctx.ellipse(headX - headR * 0.15, headY + headR * 0.42, headR * 0.3, headR * 0.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Label nama biar jelas mana bebek, mana itik
+    ctx.save();
+    ctx.font = '900 11px ui-rounded, "Trebuchet MS", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(3,60,100,0.6)';
+    var labelY = d.y - r * (isBebek ? 1.85 : 2.15);
+    ctx.strokeText(d.name, d.x, labelY);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(d.name, d.x, labelY);
+    ctx.restore();
+  }
 
   function drawBackground() {
     ctx.fillStyle = bgGrad;
@@ -934,11 +1332,30 @@
     // Ikan lain (yang besar digambar belakangan agar menonjol)
     var sorted = fishes.slice().sort(function (a, b) { return a.r - b.r; });
     sorted.forEach(function (f) {
-      var danger = f.r > player.r * 1.08 && state === 'playing';
+      var danger = f.isShark && f.r > player.r * 1.08 && state === 'playing';
+      var edibleShark = f.isShark && state === 'playing' && f.r < player.r * 0.92;
       var near = Math.hypot(f.x - player.x, f.y - player.y) < 240;
       drawFish(f.x, f.y, f.r, f.dir, Math.sin(time * f.wobbleSpeed + f.phase) * 0.08 * f.dir,
-        f.style, f.tail, { angry: f.r > player.r * 1.08, glow: danger && near, blush: f.r < player.r * 0.92 });
+        f.style, f.tail, {
+          angry: f.isShark && f.r > player.r * 1.08,
+          glow: (danger && near) || edibleShark,
+          glowColor: edibleShark ? '#facc15' : '#ef4444',
+          blush: f.r < player.r * 0.92 && !f.isShark
+        });
+      if (edibleShark) {
+        ctx.save();
+        ctx.font = '900 13px ui-rounded, "Trebuchet MS", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(3,60,100,0.65)';
+        ctx.strokeText('HIU +150', f.x, f.y - f.r - 12);
+        ctx.fillStyle = '#fde047';
+        ctx.fillText('HIU +150', f.x, f.y - f.r - 12);
+        ctx.restore();
+      }
     });
+
+    ducks.forEach(drawDuck);
 
     // Pemain
     if (state !== 'dying' && state !== 'over') {
